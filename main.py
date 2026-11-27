@@ -18,6 +18,7 @@ import pngexport
 import render
 import theme
 from canvas_view import CanvasView
+from dialogs import new_project_dialog
 from model import (COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES, LINK_KINDS, PRIMITIVES,
                    SHAPE_KINDS, Diagram, Project, shape_groups)
 from panels import Explorer, Palette, TabBar
@@ -43,10 +44,9 @@ class App:
         theme.apply_style(root)
         self._metrics()
 
-        self.project = Project()
-        self.project.diagrams.append(Diagram("class", "Class diagram 1"))
-        self.current = self.project.diagrams[0]
-        self.open_tabs = [self.current]
+        self.project = None                 # nothing is open until a project is created or opened
+        self.current = None
+        self.open_tabs = []
         self.path = None
         self.dirty = False
         self.clipboard = None
@@ -57,16 +57,15 @@ class App:
         self.sizes = (px(250), px(310))
         self.btn = {}
         self.view = None
-        self.status = tk.StringVar(value=HINT_SELECT)
-        self.zoom_text = tk.StringVar(value="100%")
+        self.status = tk.StringVar(value="")
+        self.zoom_text = tk.StringVar(value="")
         self.pos_text = tk.StringVar(value="")
         self.sel_text = tk.StringVar(value="")
+        self._mi = []                       # menu entries that only work while a project is open
 
         self.build_menu()
-        self.build_ui()
+        self.build_ui()                     # ends with update_workspace(): empty, no project yet
         self.bind_keys()
-        self.open_diagram(self.current)
-        self.update_title()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def _metrics(self):
@@ -117,17 +116,50 @@ class App:
         self.view.pack(fill="both", expand=True)
         self.view.show_grid = getattr(self, "_grid_on", True)
         self.view.snap_on = getattr(self, "_snap_on", True)
+        # what the work area shows while no project is open: it covers the tab bar and the canvas
+        self.empty = tk.Frame(center, bg=c["canvas"])
+        tk.Label(self.empty, text="No project open", bg=c["canvas"], fg=c["muted"],
+                 font=theme.font(16, "bold")).place(relx=0.5, rely=0.45, anchor="s")
+        tk.Label(self.empty, text="File > New project (Ctrl+N)   or   File > Open... (Ctrl+O)",
+                 bg=c["canvas"], fg=c["muted"]).place(relx=0.5, rely=0.45, anchor="n", y=8)
         self.props = PropertiesPanel(main, self)
         main.add(left, minsize=px(170), width=self.sizes[0], stretch="never")
         main.add(center, minsize=px(320), stretch="always")
         main.add(self.props, minsize=px(230), width=self.sizes[1], stretch="never")
         self.btn["grid"].set_active(self.view.show_grid)
         self.btn["snap"].set_active(self.view.snap_on)
-        self.btn["fit"].set_active(self.project.fit_text)
+        self.btn["fit"].set_active(self.project is not None and self.project.fit_text)
         if not self.v_expl.get():            # keep panels hidden through a theme switch
             main.forget(left)
         if not self.v_props.get():
             main.forget(self.props)
+        self.update_workspace()
+
+    def update_workspace(self):
+        """Show the empty work area while no project is open; switch every menu entry and
+        toolbar button that needs a project on or off to match."""
+        if self.project is None:
+            self.empty.place(x=0, y=0, relwidth=1, relheight=1)
+            self.empty.lift()
+        else:
+            self.empty.place_forget()
+        self.update_enabled()
+        self.update_title()
+
+    def update_enabled(self):
+        on = self.project is not None
+        for menu, i in self._mi:
+            menu.entryconfig(i, state="normal" if on else "disabled")
+        for k in ("save", "zoom_out", "zoom_in", "zoom_fit", "grid", "snap", "fit", "export"):
+            if k in self.btn:
+                self.btn[k].set_enabled(on)
+        n = len(self.view.selection) if on and self.view else 0
+        for k in ("cut", "copy", "delete"):
+            if k in self.btn:
+                self.btn[k].set_enabled(n > 0)
+        if "paste" in self.btn:
+            self.btn["paste"].set_enabled(on and bool(self.clipboard))
+        self.update_buttons()
 
     def build_toolbar(self):
         c = theme.C
@@ -149,7 +181,7 @@ class App:
 
         btn("new", self.new_project, "New project (Ctrl+N)")
         btn("open", self.open_project, "Open project (Ctrl+O)")
-        btn("save", self.save, "Save (Ctrl+S)")
+        btn("save", self.save, "Save (Ctrl+S)", "save")
         sep()
         btn("undo", self.undo, "Undo (Ctrl+Z)", "undo")
         btn("redo", self.redo, "Redo (Ctrl+Y)", "redo")
@@ -159,14 +191,16 @@ class App:
         btn("paste", lambda: self.view.paste(), "Paste (Ctrl+V)", "paste")
         btn("delete", lambda: self.view.delete_selected(), "Delete (Del)", "delete")
         sep()
-        btn("zoom_out", lambda: self.view.set_zoom(self.view.zoom / 1.2), "Zoom out (Ctrl+-)")
+        btn("zoom_out", lambda: self.view.set_zoom(self.view.zoom / 1.2), "Zoom out (Ctrl+-)",
+            "zoom_out")
         z = tk.Label(inner, textvariable=self.zoom_text, width=5, bg=c["panel"], fg=c["text"],
                      cursor="hand2")
         z.pack(side="left")
-        z.bind("<Button-1>", lambda e: self.view.set_zoom(1.0))
+        z.bind("<Button-1>", lambda e: self.project is not None and self.view.set_zoom(1.0))
         Tooltip(z, "Reset zoom to 100% (Ctrl+0)")
-        btn("zoom_in", lambda: self.view.set_zoom(self.view.zoom * 1.2), "Zoom in (Ctrl++)")
-        btn("zoom_fit", lambda: self.view.zoom_fit(), "Fit diagram to window (Ctrl+9)")
+        btn("zoom_in", lambda: self.view.set_zoom(self.view.zoom * 1.2), "Zoom in (Ctrl++)",
+            "zoom_in")
+        btn("zoom_fit", lambda: self.view.zoom_fit(), "Fit diagram to window (Ctrl+9)", "zoom_fit")
         sep()
         btn("grid", self.toggle_grid, "Show grid", "grid")
         btn("snap", self.toggle_snap, "Snap to grid", "snap")
@@ -174,7 +208,7 @@ class App:
         btn("fit", self.toggle_fit, "Fit elements to their text. Off: an element can be made "
             "smaller than its text (the rest is cut off)", "fit")
         sep()
-        btn("export", self.export_svg, "Export diagram as SVG")
+        btn("export", self.export_svg, "Export diagram as SVG", "export")
         t = IconButton(bar, "theme", self.toggle_theme, "Switch light / dark theme")
         t.pack(side="right", padx=10)
 
@@ -191,19 +225,28 @@ class App:
 
     # -------------------------------------------------------------- menus
     def build_menu(self):
+        self._mi = []
+
+        def add(target, kind="command", needs=True, **kw):
+            """Add an entry to the menu 'target'. needs=True: it is greyed out while no
+            project is open."""
+            getattr(target, "add_" + kind)(**kw)
+            if needs:
+                self._mi.append((target, target.index("end")))
+
         m = tk.Menu(self.root)
         f = tk.Menu(m, tearoff=0)
-        f.add_command(label="New project", accelerator="Ctrl+N", command=self.new_project)
-        f.add_command(label="Open...", accelerator="Ctrl+O", command=self.open_project)
-        f.add_command(label="Save", accelerator="Ctrl+S", command=self.save)
-        f.add_command(label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
+        add(f, label="New project...", accelerator="Ctrl+N", command=self.new_project, needs=False)
+        add(f, label="Open...", accelerator="Ctrl+O", command=self.open_project, needs=False)
+        add(f, label="Save", accelerator="Ctrl+S", command=self.save)
+        add(f, label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
         f.add_separator()
-        f.add_command(label="Export diagram as PNG...", command=self.export_png)
-        f.add_command(label="Export diagram as SVG...", command=self.export_svg)
-        f.add_command(label="Export Java code (class diagrams)...", command=self.export_java)
-        f.add_command(label="Export XMI model (class diagrams)...", command=self.export_xmi)
+        add(f, label="Export diagram as PNG...", command=self.export_png)
+        add(f, label="Export diagram as SVG...", command=self.export_svg)
+        add(f, label="Export Java code (class diagrams)...", command=self.export_java)
+        add(f, label="Export XMI model (class diagrams)...", command=self.export_xmi)
         f.add_separator()
-        f.add_command(label="Exit", command=self.on_close)
+        add(f, label="Exit", command=self.on_close, needs=False)
         m.add_cascade(label="File", menu=f)
 
         e = tk.Menu(m, tearoff=0)
@@ -218,24 +261,24 @@ class App:
         e.add_separator()
         e.add_command(label="Select all", accelerator="Ctrl+A", command=lambda: self.view.select_all())
         e.add_command(label="Rename", accelerator="F2", command=lambda: self.view.rename_selected())
-        m.add_cascade(label="Edit", menu=e)
+        add(m, "cascade", label="Edit", menu=e)
 
         v = tk.Menu(m, tearoff=0)
-        v.add_command(label="Zoom in", accelerator="Ctrl++", command=lambda: self.view.set_zoom(self.view.zoom * 1.2))
-        v.add_command(label="Zoom out", accelerator="Ctrl+-", command=lambda: self.view.set_zoom(self.view.zoom / 1.2))
-        v.add_command(label="Actual size", accelerator="Ctrl+0", command=lambda: self.view.set_zoom(1.0))
-        v.add_command(label="Fit to window", accelerator="Ctrl+9", command=lambda: self.view.zoom_fit())
+        add(v, label="Zoom in", accelerator="Ctrl++", command=lambda: self.view.set_zoom(self.view.zoom * 1.2))
+        add(v, label="Zoom out", accelerator="Ctrl+-", command=lambda: self.view.set_zoom(self.view.zoom / 1.2))
+        add(v, label="Actual size", accelerator="Ctrl+0", command=lambda: self.view.set_zoom(1.0))
+        add(v, label="Fit to window", accelerator="Ctrl+9", command=lambda: self.view.zoom_fit())
         v.add_separator()
         self.v_grid = tk.BooleanVar(value=True)
         self.v_snap = tk.BooleanVar(value=True)
         self.v_guides = tk.BooleanVar(value=True)
-        v.add_checkbutton(label="Show grid", variable=self.v_grid, command=self.toggle_grid_menu)
-        v.add_checkbutton(label="Snap to grid", variable=self.v_snap, command=self.toggle_snap_menu)
-        v.add_checkbutton(label="Smart alignment guides", variable=self.v_guides,
-                          command=lambda: setattr(self.view, "guides_on", self.v_guides.get()))
+        add(v, "checkbutton", label="Show grid", variable=self.v_grid, command=self.toggle_grid_menu)
+        add(v, "checkbutton", label="Snap to grid", variable=self.v_snap, command=self.toggle_snap_menu)
+        add(v, "checkbutton", label="Smart alignment guides", variable=self.v_guides,
+            command=lambda: setattr(self.view, "guides_on", self.v_guides.get()))
         self.v_fit = tk.BooleanVar(value=False)
-        v.add_checkbutton(label="Fit elements to their text", variable=self.v_fit,
-                          command=self.toggle_fit_menu)
+        add(v, "checkbutton", label="Fit elements to their text", variable=self.v_fit,
+            command=self.toggle_fit_menu)
         v.add_separator()
         self.v_expl = tk.BooleanVar(value=True)
         self.v_props = tk.BooleanVar(value=True)
@@ -248,7 +291,7 @@ class App:
         m.add_cascade(label="View", menu=v)
 
         self.insert_menu = tk.Menu(m, tearoff=0)
-        m.add_cascade(label="Insert", menu=self.insert_menu)
+        add(m, "cascade", label="Insert", menu=self.insert_menu)
 
         d = tk.Menu(m, tearoff=0)
         for dtype, info in DIAGRAM_TYPES.items():
@@ -261,7 +304,7 @@ class App:
         d.add_separator()
         d.add_command(label="Data types...", command=self.edit_types)
         d.add_command(label="Rename project...", command=self.rename_project)
-        m.add_cascade(label="Diagram", menu=d)
+        add(m, "cascade", label="Diagram", menu=d)
 
         h = tk.Menu(m, tearoff=0)
         h.add_command(label="Keyboard shortcuts", command=self.show_shortcuts)
@@ -273,6 +316,8 @@ class App:
     def rebuild_insert_menu(self):
         m = self.insert_menu
         m.delete(0, "end")
+        if self.current is None:
+            return
         info = DIAGRAM_TYPES[self.current.dtype]
         groups = shape_groups(self.current.dtype)
         for title, kinds in groups:
@@ -297,13 +342,15 @@ class App:
                 w = r.focus_get()
                 if isinstance(w, (tk.Entry, tk.Text, ttk.Entry, ttk.Combobox, ttk.Spinbox)):
                     return None
-                fn()
+                if self.project is not None:
+                    fn()
                 return "break"
             return h
 
-        def always(fn):
+        def always(fn, needs_project=True):
             def h(e):
-                fn()
+                if self.project is not None or not needs_project:
+                    fn()
                 return "break"
             return h
 
@@ -316,8 +363,10 @@ class App:
                          (("<Control-a>",), lambda: self.view.select_all())):
             for k in keys:
                 r.bind(k, guard(fn))
+        for keys in (("<Control-o>",), ("<Control-n>",)):          # work without a project
+            fn = self.open_project if keys[0] == "<Control-o>" else self.new_project
+            r.bind(keys[0], always(fn, needs_project=False))
         for keys, fn in ((("<Control-s>",), self.save), (("<Control-Shift-S>",), self.save_as),
-                         (("<Control-o>",), self.open_project), (("<Control-n>",), self.new_project),
                          (("<Control-0>",), lambda: self.view.set_zoom(1.0)),
                          (("<Control-9>",), lambda: self.view.zoom_fit()),
                          (("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"),
@@ -423,7 +472,7 @@ class App:
         self.pos_text.set("" if pos is None else "x %d   y %d" % pos)
 
     def zoom_changed(self, z):
-        self.zoom_text.set("%d%%" % round(z * 100))
+        self.zoom_text.set("" if self.project is None else "%d%%" % round(z * 100))
 
     def set_tool(self, tool, sticky=False):
         self.view.set_tool(tool, sticky)
@@ -632,11 +681,10 @@ class App:
         if d not in self.open_tabs:
             self.open_tabs.append(d)
         changed = d is not self.current or self.view.diagram is not d
-        old_type = self.current.dtype if self.current else None
         self.current = d
         if changed:
             self.view.set_diagram(d)
-        if old_type != d.dtype or not self.palette.rows:
+        if self.palette.dtype != d.dtype or not self.palette.rows:     # what the palette shows now
             self.palette.rebuild(d.dtype)
         self.rebuild_insert_menu()
         self.tabbar.rebuild()
@@ -818,7 +866,7 @@ class App:
     # ---- "fit elements to their text" ----
     def sync_fit(self):
         """Make the switch (model flag, toolbar button, menu tick) show the project's setting."""
-        on = self.project.fit_text
+        on = self.project is not None and self.project.fit_text
         model.FIT_ALL = on
         self.v_fit.set(on)
         if "fit" in self.btn:
@@ -903,7 +951,8 @@ class App:
         theme.apply_style(self.root)
         self.build_ui()
         self.view.set_diagram(self.current)
-        self.palette.rebuild(self.current.dtype)
+        if self.current is not None:
+            self.palette.rebuild(self.current.dtype)
         self.tabbar.rebuild()
         self.explorer.refresh()
         self.view.select(sel)
@@ -912,6 +961,9 @@ class App:
 
     # ---------------------------------------------------------------- files
     def update_title(self):
+        if self.project is None:
+            self.root.title(APP_NAME)
+            return
         name = os.path.basename(self.path) if self.path else self.project.name
         self.root.title("%s%s - %s" % (name, " *" if self.dirty else "", APP_NAME))
 
@@ -924,15 +976,21 @@ class App:
         return self.save() if answer else True
 
     def new_project(self):
-        if not self.confirm_discard():
+        """Ask for a name and the diagrams to start with, then open that as a new project."""
+        answer = new_project_dialog(self)
+        if answer is None or not self.confirm_discard():
             return
-        self.load(Project(), None)
+        name, items = answer
+        project = Project(name)
+        for dtype, dname in items:
+            project.diagrams.append(Diagram(dtype, dname))
+        self.load(project, None)
+        self.set_status("Created project '%s'" % name)
 
     def load(self, project, path):
+        self.view.end_inline(False)
         self.project = project
         self.sync_fit()
-        if not project.diagrams:
-            project.diagrams.append(Diagram("class", "Class diagram 1"))
         self.path = path
         self.dirty = False
         self.undo_stack.clear()
@@ -941,8 +999,7 @@ class App:
         self.open_tabs = [self.current]
         self.view.set_diagram(self.current)
         self.open_diagram(self.current)
-        self.update_title()
-        self.update_buttons()
+        self.update_workspace()
 
     def open_project(self):
         if not self.confirm_discard():

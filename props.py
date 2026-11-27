@@ -216,6 +216,9 @@ class PropertiesPanel(tk.Frame):
         self._imgs = []
         self.spins = None
         self._attr_editor = self._ops_editor = None
+        if self.app.project is None:             # no project open: nothing to edit
+            self._set_title("")
+            return
         if not sel:
             self._diagram()
         elif len(sel) > 1:

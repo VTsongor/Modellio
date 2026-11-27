@@ -77,6 +77,8 @@ class Explorer(tk.Frame):
         t.delete(*t.get_children())
         self._imgs = []
         app, project = self.app, self.app.project
+        if project is None:                      # no project open: nothing to list
+            return
         flt = self.filter.get().strip().lower()
 
         def ok(text):
