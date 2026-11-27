@@ -111,6 +111,7 @@ class TypeBox(tk.Frame):
         self.pop = self.lb = None
         self._quiet = False                   # True while the text is set by the program
         self._dead = False
+        self._lost_job = None                 # pending check after the text box lost the focus
         self.entry = ttk.Entry(self, textvariable=self.var, width=width)
         self.entry.pack(side="left", fill="x", expand=True)
         self.arrow = IconButton(self, "down", self.toggle_all, "Show all types", size=12, pad=4,
@@ -123,7 +124,8 @@ class TypeBox(tk.Frame):
         e.bind("<Return>", self._enter)
         e.bind("<KP_Enter>", self._enter)
         e.bind("<Escape>", self._escape)
-        e.bind("<FocusOut>", lambda ev: self.commit())
+        e.bind("<FocusOut>", self._focus_out)
+        e.bind("<FocusIn>", self._focus_in)
         self.bind("<Destroy>", self._destroyed)
         if not TypeBox._bound:                # one handler for the whole program
             TypeBox._bound = True
@@ -214,6 +216,9 @@ class TypeBox(tk.Frame):
     def _destroyed(self, ev):
         if ev.widget is self:
             self._dead = True
+            if self._lost_job is not None:
+                self.after_cancel(self._lost_job)
+                self._lost_job = None
             self._close()
 
     @staticmethod
@@ -224,7 +229,7 @@ class TypeBox(tk.Frame):
         path = str(ev.widget)                 # (a string on Windows for some pop-up windows)
         if path.startswith(str(box)) or (box.pop is not None and path.startswith(str(box.pop))):
             return
-        box._close()
+        box.commit()                          # (also closes the list)
 
     # ---- choosing ----
     def _hover(self, ev):
@@ -280,6 +285,41 @@ class TypeBox(tk.Frame):
             self._close()
         self._set_text(self.value)
         return "break"
+
+    # ---- leaving the box ----
+    # On Windows a click on the pop-up list takes the keyboard focus away from the text box
+    # *before* the list receives the click. Checking the text right then would see the half-typed
+    # "D", find no such type and empty the box. So the check waits a moment and is skipped when
+    # the focus is back or the mouse is on the list (the click is about to choose from it).
+    def _focus_out(self, ev=None):
+        if self._lost_job is None and not self._dead:
+            self._lost_job = self.after(120, self._focus_lost)
+
+    def _focus_in(self, ev=None):
+        if self._lost_job is not None:
+            self.after_cancel(self._lost_job)
+            self._lost_job = None
+
+    def _focus_lost(self):
+        self._lost_job = None
+        if self._dead:
+            return
+        try:
+            if self.focus_get() is self.entry:
+                return
+        except (KeyError, tk.TclError):       # (Tk cannot name some pop-up windows)
+            pass
+        if self.pop is not None and self._pointer_on_popup():
+            return
+        self.commit()
+
+    def _pointer_on_popup(self):
+        try:
+            px, py = self.winfo_pointerxy()
+            x, y = self.pop.winfo_rootx(), self.pop.winfo_rooty()
+            return x <= px < x + self.pop.winfo_width() and y <= py < y + self.pop.winfo_height()
+        except tk.TclError:
+            return False
 
     # ---- checking what was typed ----
     def canonical(self, text):
