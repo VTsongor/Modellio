@@ -197,6 +197,27 @@ class PropertiesPanel(tk.Frame):
     def _setter(self, obj, attr):
         return lambda v: self.app.set_attr(obj, attr, v)
 
+    def _member_editor(self, key):
+        ed = {"attrs": getattr(self, "_attr_editor", None), "ops": getattr(self, "_ops_editor", None),
+              "literals": getattr(self, "_lit_editor", None)}.get(key)
+        return ed if ed is not None and ed.winfo_exists() else None
+
+    def focus_member(self, key, index):
+        """Show the form of one attribute / operation / literal (clicked in the diagram)."""
+        ed = self._member_editor(key)
+        if ed is not None:
+            ed.select_index(index)
+            self.scroll.reveal(ed)               # the list may be further down the panel
+
+    def remove_member(self, key, index):
+        """Delete one attribute / operation / literal; False when there is nothing to delete."""
+        ed = self._member_editor(key)
+        if ed is None or not 0 <= index < len(ed.items):
+            return False
+        ed.select_index(index)
+        ed.remove()
+        return True
+
     def refresh_ops(self):
         """The operations were changed from outside the Operations list: redraw that list."""
         ed = getattr(self, "_ops_editor", None)
@@ -215,7 +236,7 @@ class PropertiesPanel(tk.Frame):
         self.scroll.clear()
         self._imgs = []
         self.spins = None
-        self._attr_editor = self._ops_editor = None
+        self._attr_editor = self._ops_editor = self._lit_editor = None
         if self.app.project is None:             # no project open: nothing to edit
             self._set_title("")
             return
@@ -318,6 +339,9 @@ class PropertiesPanel(tk.Frame):
         if k == "actor":
             f.combo("Stereotype", s.stereo, ACTOR_STEREOTYPES, self._setter(s, "stereo"),
                     editable=True)
+        if k == "activation":
+            host = app.current.host_of(s)
+            f.info("On lifeline", host.display_name() if host else "(none)")
         if k in ("lifeline", "object"):
             f.combo("Type", s.typ, lambda: [""] + [n for n in app.project.type_names()
                                                    if n not in model.PRIMITIVES],
@@ -344,6 +368,7 @@ class PropertiesPanel(tk.Frame):
         if k in ("class", "datatype"):
             body = self._section("Attributes")
             attr_ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr", on_add=shown,
+                                 on_pick=lambda i, s=s: app.view.set_member(s, "attrs", i),
                                  on_field=lambda it, key, old, new: app.attr_changed(
                                      s, it, key, old, new),
                                  note=lambda it: model.setter_warning(s, it))
@@ -355,12 +380,16 @@ class PropertiesPanel(tk.Frame):
         if k in ("class", "interface", "datatype"):
             body = self._section("Operations")
             ops_ed = ListEditor(body, app, s.ops, OP_SPEC, tag="op", on_add=shown,
+                                on_pick=lambda i, s=s: app.view.set_member(s, "ops", i),
                                 on_any=self.refresh_attr_note)
             ops_ed.pack(fill="x")
             self._ops_editor = ops_ed
         if k == "enum":
             body = self._section("Literals")
-            ListEditor(body, app, s.literals, LITERAL_SPEC, tag="lit", on_add=shown).pack(fill="x")
+            lit_ed = ListEditor(body, app, s.literals, LITERAL_SPEC, tag="lit", on_add=shown,
+                                on_pick=lambda i, s=s: app.view.set_member(s, "literals", i))
+            lit_ed.pack(fill="x")
+            self._lit_editor = lit_ed
         if k == "fragment":
             body = self._section("Operands")
             ListEditor(body, app, s.operands, OPERAND_SPEC, height=3, tag="opd",
@@ -424,6 +453,9 @@ class PropertiesPanel(tk.Frame):
             f.entry("Name", l.label, self._setter(l, "label"))
             f.entry("Arguments", l.args, self._setter(l, "args"))
             f.entry("Guard", l.guard, self._setter(l, "guard"))
+            back = d.link_by_id(l.reply) if (k == "sync" and l.reply) else None
+            if back is not None:               # the value the call gives back (may stay empty)
+                f.entry("Returns", back.label, self._setter(back, "label"))
         elif k in ("create", "destroy"):
             f.entry("Name", l.label, self._setter(l, "label"))
             f.entry("Arguments", l.args, self._setter(l, "args"))

@@ -374,6 +374,21 @@ class ScrollFrame(tk.Frame):
             w.bind("<Enter>", self._bind_wheel)
             w.bind("<Leave>", self._unbind_wheel)
 
+    def reveal(self, widget):
+        """Scroll until 'widget' (somewhere inside .inner) is in view; a widget taller than the
+        window is brought to the top."""
+        self.update_idletasks()
+        total, view = self.inner.winfo_height(), self.canvas.winfo_height()
+        if total <= view or total <= 0:
+            return
+        top = widget.winfo_rooty() - self.inner.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        y0 = self.canvas.canvasy(0)
+        if top < y0 or bottom - top > view:
+            self.canvas.yview_moveto(max(0, top - 8) / total)
+        elif bottom > y0 + view:
+            self.canvas.yview_moveto(max(0, bottom - view + 8) / total)
+
     def _set(self, lo, hi):
         self.bar.set(lo, hi)
         if float(lo) <= 0 and float(hi) >= 1:
@@ -484,7 +499,7 @@ class ListEditor(tk.Frame):
     """
 
     def __init__(self, parent, app, items, spec, height=5, tag="li",
-                 on_field=None, on_any=None, note=None, on_add=None):
+                 on_field=None, on_any=None, note=None, on_add=None, on_pick=None):
         c = theme.C
         super().__init__(parent, bg=c["panel"])
         self.app, self.items, self.spec = app, items, spec
@@ -493,6 +508,7 @@ class ListEditor(tk.Frame):
         self.tag = tag
         self.on_field, self.on_any, self.note = on_field, on_any, note
         self.on_add = on_add
+        self.on_pick = on_pick          # on_pick(index or None): the selected row changed
         self.note_label = None
         root = parent.winfo_toplevel()
 
@@ -506,9 +522,13 @@ class ListEditor(tk.Frame):
             Tooltip(e, spec.get("hint", ""))
             b = ttk.Button(top, text="Add", style="Mini.TButton", command=self.quick_add)
             b.pack(side="left", padx=(4, 0))
+            self.quick_msg = tk.Label(self, text="", bg=c["panel"], fg=c["danger"], anchor="w",
+                                      justify="left", wraplength=theme.px(250))
+            self.quick.trace_add("write", lambda *a: self.quick_msg.pack_forget())
 
         mid = tk.Frame(self, bg=c["panel"])
         mid.pack(fill="x")
+        self._mid = mid
         holder = tk.Frame(mid, bg=c["border"], padx=1, pady=1)
         holder.pack(side="left", fill="x", expand=True)
         self.tree = ttk.Treeview(holder, show="tree", height=height, selectmode="browse")
@@ -545,6 +565,20 @@ class ListEditor(tk.Frame):
         if idx != self.sel:
             self.sel = idx
             self.build_form()
+            self._picked()
+
+    def _picked(self):
+        if self.on_pick:
+            self.on_pick(self.sel)
+
+    def select_index(self, i):
+        """Select a row from outside (a click on the element in the diagram)."""
+        if i is None or not 0 <= i < len(self.items):
+            return
+        self.sel = i
+        self.tree.selection_set(str(i))
+        self.tree.see(str(i))
+        self.build_form()
 
     def add(self):
         self.app.touch()
@@ -554,16 +588,21 @@ class ListEditor(tk.Frame):
         self.sel = len(self.items) - 1
         self.reload()
         self.build_form()
+        self._picked()
         self.app.content_changed()
         self._any()
 
     def quick_add(self, _=None):
         text = self.quick.get().strip()
-        if not text:
+        if not text:                    # nothing typed: add a new default item, like the + button
+            self.add()
             return
         item = self.spec["parse"](text)
         if item is None:
-            self.app.set_status("Cannot understand '%s'. %s" % (text, self.spec.get("hint", "")))
+            msg = "Cannot understand '%s'. %s" % (text, self.spec.get("hint", ""))
+            self.app.set_status(msg)
+            self.quick_msg.config(text=msg)             # and say it right under the box
+            self.quick_msg.pack(fill="x", pady=(0, 4), before=self._mid)
             return
         self.app.touch()
         bad = self._clean_types(item, self.spec)
@@ -577,6 +616,7 @@ class ListEditor(tk.Frame):
         self.sel = len(self.items) - 1
         self.reload()
         self.build_form()
+        self._picked()
         self.app.content_changed()
         self._any()
 
@@ -588,6 +628,7 @@ class ListEditor(tk.Frame):
         self.sel = min(self.sel, len(self.items) - 1) if self.items else None
         self.reload()
         self.build_form()
+        self._picked()
         self.app.content_changed()
         self._any()
 
@@ -599,6 +640,7 @@ class ListEditor(tk.Frame):
         self.items[i], self.items[i + delta] = self.items[i + delta], self.items[i]
         self.sel = i + delta
         self.reload()
+        self._picked()
         self.app.content_changed()
         self._any()
 

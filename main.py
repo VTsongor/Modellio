@@ -243,8 +243,7 @@ class App:
         f.add_separator()
         add(f, label="Export diagram as PNG...", command=self.export_png)
         add(f, label="Export diagram as SVG...", command=self.export_svg)
-        add(f, label="Export Java code (class diagrams)...", command=self.export_java)
-        add(f, label="Export XMI model (class diagrams)...", command=self.export_xmi)
+        add(f, label="Export C# code (class diagrams)...", command=self.export_cs)
         f.add_separator()
         add(f, label="Exit", command=self.on_close, needs=False)
         m.add_cascade(label="File", menu=f)
@@ -663,6 +662,7 @@ class App:
         l.src_label, l.dst_label = l.dst_label, l.src_label
         l.src_role, l.dst_role = l.dst_role, l.src_role
         l.bends = l.bends[::-1]
+        l.src_anchor, l.dst_anchor = l.dst_anchor, l.src_anchor
         if l.nav == "target":
             l.nav = "source"
         elif l.nav == "source":
@@ -990,6 +990,8 @@ class App:
     def load(self, project, path):
         self.view.end_inline(False)
         self.project = project
+        for dg in project.diagrams:
+            dg.freeze_links()               # every line stays fastened where it is drawn
         self.sync_fit()
         self.path = path
         self.dirty = False
@@ -1085,14 +1087,14 @@ class App:
             return False
         return True
 
-    def export_java(self):
-        """One .java skeleton file per class / interface / enumeration."""
+    def export_cs(self):
+        """One .cs skeleton file per class / interface / enumeration."""
         if not self._class_model_check():
             return
-        folder = filedialog.askdirectory(title="Folder for the Java files")
+        folder = filedialog.askdirectory(title="Folder for the C# files")
         if not folder:
             return
-        files = codegen.java_files(self.project)
+        files = codegen.cs_files(self.project)
         try:
             for name, text in files.items():
                 with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
@@ -1100,22 +1102,7 @@ class App:
         except OSError as err:
             messagebox.showerror("Export", "Cannot export:\n%s" % err)
             return
-        self.set_status("Wrote %d Java files to %s" % (len(files), folder))
-
-    def export_xmi(self):
-        if not self._class_model_check():
-            return
-        path = filedialog.asksaveasfilename(defaultextension=".xmi", initialfile=self.project.name,
-                                            filetypes=[("XMI model", "*.xmi"), ("XML", "*.xml")])
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(codegen.xmi(self.project))
-        except OSError as err:
-            messagebox.showerror("Export", "Cannot export:\n%s" % err)
-            return
-        self.set_status("Exported %s" % path)
+        self.set_status("Wrote %d C# files to %s" % (len(files), folder))
 
     def on_close(self):
         if self.confirm_discard():

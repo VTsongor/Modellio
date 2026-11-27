@@ -42,7 +42,7 @@ SHAPE_KINDS = {
                  "name": "System", "container": True, "named": True},
     "lifeline": {"title": "Lifeline", "w": 120, "h": 330, "geom": "rect",
                  "name": "Lifeline", "numbered": True, "named": True},
-    "activation": {"title": "Activation bar", "w": 16, "h": 80, "geom": "rect",
+    "activation": {"title": "Activation box", "w": 14, "h": 80, "geom": "rect",
                    "name": ""},
     "fragment": {"title": "Combined fragment", "w": 300, "h": 160, "geom": "rect",
                  "name": "alt", "container": True, "named": True},
@@ -170,6 +170,7 @@ SHAPE_PROPS = {
     "operands": [{"guard": ""}], "entry": "", "doact": "", "exit": "",
     "fill": None, "line": None, "show_attrs": True, "show_ops": True,
     "regions": 1, "ext_points": [],
+    "host": None,        # activation box: the id of the lifeline it sits on
     "manual": False,     # made smaller than its text by hand: keep that size (switch off)
     "free": None,        # [w, h] the element had before the switch fitted it (to go back)
 }
@@ -178,6 +179,10 @@ LINK_PROPS = {
     "src_label": "", "dst_label": "", "src_role": "", "dst_role": "",
     "nav": "none", "doc": "", "bends": [], "y": 0, "line": None,
     "src_vis": "", "dst_vis": "", "src_qual": "", "dst_qual": "",
+    # where on the shape the line is fastened: [fx, fy] as fractions of the shape's box
+    # (None = not fixed yet). The point moves and scales with the shape and never re-aims.
+    "src_anchor": None, "dst_anchor": None,
+    "reply": None,       # synchronous call: the id of the return message that belongs to it
 }
 
 
@@ -254,10 +259,20 @@ def _split_top(text):
 _ATTR_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s*(?::\s*([^=\[]+?))?\s*"
                       r"(?:\[([^\]]*)\])?\s*(?:=\s*(.+?))?\s*$")
 _OP_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s*\((.*)\)\s*(?::\s*(.+?))?\s*$")
+# the way it is written in C#: the return type first, then the name   ->  int Add(int a, string b)
+_OP_C_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s+(\w+)\s*\((.*)\)\s*$")
+_OP_NAME_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s*$")           # just a name: vakul
+_ATTR_C_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s+(\w+)\s*(?:=\s*(.+?))?\s*$")   # int age = 18
+_PARAM_C_RE = re.compile(r"^\s*(\w+)\s+(\w+)\s*(?:=\s*(.+?))?\s*$")                # int a
 
 
 def parse_attr(text):
     """'+ name : String [0..1] = "x"'  ->  attribute dict (or None)."""
+    c = _ATTR_C_RE.match(text)
+    if c and ":" not in text:                     # C# order: type first, name second
+        vis, typ, name, default = c.groups()
+        return {"vis": vis or "-", "name": name, "type": typ, "mult": "",
+                "default": default or "", "static": False, "readonly": False}
     m = _ATTR_RE.match(text)
     if not m:
         return None
@@ -352,6 +367,9 @@ def setter_warning(s, a):
 
 
 def parse_param(text):
+    c = _PARAM_C_RE.match(text)
+    if c and ":" not in text:                     # C# order: 'int a'
+        return {"name": c.group(2), "type": c.group(1), "default": c.group(3) or ""}
     m = re.match(r"^\s*(\w+)\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+?))?\s*$", text)
     if not m:
         return None
@@ -363,8 +381,19 @@ def parse_op(text):
     """'+ getName(id : int, deep : boolean) : String'  ->  operation dict."""
     m = _OP_RE.match(text)
     if not m:
-        return None
-    vis, name, params, ret = m.groups()
+        c = _OP_C_RE.match(text)
+        if c:                                     # 'void Run()', 'int Add(int a, int b)'
+            vis, ret, name, params = c.groups()
+            m = None
+        else:
+            n = _OP_NAME_RE.match(text)           # 'vakul'  ->  vakul()
+            if not n:
+                return None
+            vis, name = n.groups()
+            return {"vis": vis or "+", "name": name, "params": [], "ret": "void",
+                    "static": False, "abstract": False}
+    else:
+        vis, name, params, ret = m.groups()
     plist = []
     for part in _split_top(params):
         p = parse_param(part)
@@ -405,6 +434,31 @@ def class_layout(s):
     for sec in secs:
         sec["h"] = max(24, LINE_H * len(sec["rows"]) + 12)
     return head, stereo, secs
+
+
+def member_rows(s):
+    """[(key, index, top, bottom)] of the attribute / operation / literal rows of a class-like
+    element; top and bottom are measured from the top of the element."""
+    if s.kind not in CLASS_LIKE:
+        return []
+    head, _stereo, secs = class_layout(s)
+    rows, y = [], head
+    for sec in secs:
+        for i in range(len(sec["rows"])):
+            rows.append((sec["key"], i, y + 6 + i * LINE_H, y + 6 + (i + 1) * LINE_H))
+        y += sec["h"]
+    return rows
+
+
+def member_at(s, px, py):
+    """(key, index) of the row of a class-like element at (px, py), or None."""
+    if not (s.x <= px <= s.x + s.w):
+        return None
+    rel = py - s.y
+    for key, i, top, bottom in member_rows(s):
+        if top <= rel < bottom and top < s.h:
+            return (key, i)
+    return None
 
 
 def operand_splits(s):
@@ -552,6 +606,8 @@ class Shape:
 
     def hit(self, px, py):
         """Like contains(), but containers only react on border and title."""
+        if self.kind == "activation":          # a thin box: allow a few pixels on both sides
+            return self.x - 5 <= px <= self.x + self.w + 5 and self.y <= py <= self.y + self.h
         if not self.contains(px, py):
             return False
         if SHAPE_KINDS[self.kind].get("container"):
@@ -584,11 +640,24 @@ class Shape:
                     hh / abs(dy) if dy else math.inf)
         return (self.cx + dx * t, self.cy + dy * t)
 
+    def anchor_point(self, a):
+        """Absolute position of a stored anchor [fx, fy]."""
+        return (self.x + a[0] * self.w, self.y + a[1] * self.h)
+
+    def to_anchor(self, px, py):
+        """The anchor for the point of the border that lies towards (px, py)."""
+        bx, by = self.edge_point(px, py)
+        return [(bx - self.x) / self.w if self.w else 0.5,
+                (by - self.y) / self.h if self.h else 0.5]
+
     def handles(self):
         """Resize handles: name -> (x, y)."""
         x, y, w, h = self.x, self.y, self.w, self.h
         if SHAPE_KINDS[self.kind].get("fixed"):
             return {}
+        if self.kind == "activation":            # taller / shorter, and a little wider / narrower
+            return {"n": (x + w / 2, y), "s": (x + w / 2, y + h), "w": (x, y + h / 2),
+                    "e": (x + w, y + h / 2)}
         if self.kind in CLASS_LIKE and FIT_ALL:    # fitted to the text: only the width is free
             return {"w": (x, y + h / 2), "e": (x + w, y + h / 2)}
         return {"nw": (x, y), "n": (x + w / 2, y), "ne": (x + w, y),
@@ -714,6 +783,7 @@ BAR_W = 14          # width of the execution specification boxes drawn on a life
 BAR_PAD = 8         # a box reaches this far above / below the message that starts or ends it
 BAR_SHORT = 40      # length of the box of a call that gets no answer (asynchronous, or no return)
 SELF_LOOP_H = 24    # height of a message a lifeline sends to itself
+REPLY_GAP = 40      # a synchronous call gets its return message this far below it
 
 
 def _seq_x(shape, other):
@@ -743,6 +813,7 @@ class Diagram:
         self.links = []
         self.next_id = 1
         self.zoom = 1.0           # view setting, not saved
+        self.seq_boxes = True     # sequence diagram: the boxes on the lifelines are real elements
 
     # ---- shapes ---------------------------------------------------------
     def get(self, sid):
@@ -762,30 +833,55 @@ class Diagram:
         self.shapes.append(shape)
         return shape
 
-    def add_link(self, kind, src, dst, y=0):
-        link = Link(self.next_id, kind, src.id, dst.id, y=y)
+    def add_link(self, kind, src, dst, y=0, **props):
+        link = Link(self.next_id, kind, src.id, dst.id, y=y, **props)
         self.next_id += 1
         self.links.append(link)
         return link
 
+    def link_by_id(self, lid):
+        return next((l for l in self.links if l.id == lid), None)
+
     def remove_shape(self, shape):
+        if shape.kind == "lifeline":                  # its boxes go with it
+            for b in self.boxes_of(shape):
+                self._drop(b)
+        elif shape.kind == "activation":              # the messages stay, on the lifeline
+            host = self.host_of(shape)
+            if host is not None:
+                for l in self.links:
+                    if l.src == shape.id:
+                        l.src = host.id
+                    if l.dst == shape.id:
+                        l.dst = host.id
+        self._drop(shape)
+
+    def _drop(self, shape):
         self.links = [l for l in self.links
                       if l.src != shape.id and l.dst != shape.id]
-        self.shapes.remove(shape)
+        if shape in self.shapes:
+            self.shapes.remove(shape)
 
     def remove_link(self, link):
-        self.links.remove(link)
+        if link in self.links:
+            self.links.remove(link)
+        if link.kind == "sync" and link.reply:        # a call takes its return message along
+            back = self.link_by_id(link.reply)
+            if back is not None:
+                self.links.remove(back)
 
     def ordered_shapes(self):
-        back, mid, front = [], [], []
+        back, mid, boxes, front = [], [], [], []
         for s in self.shapes:
             if SHAPE_KINDS[s.kind].get("container"):
                 back.append(s)
+            elif s.kind == "activation":
+                boxes.append(s)
             elif s.kind in BORDER_KINDS:
                 front.append(s)
             else:
                 mid.append(s)
-        return back + mid + front
+        return back + mid + boxes + front
 
     def destroy_y(self, shape):
         """Where a destroy message ends the lifeline (None when it is never destroyed)."""
@@ -800,23 +896,152 @@ class Diagram:
             return dst.y + min(36, dst.h) / 2
         return link.y
 
-    def exec_bars(self):
-        """The execution specifications the messages between lifelines imply, as
-        {lifeline id: [(top, bottom), ...]} with overlapping boxes joined.
+    # ---- sequence diagrams: the boxes on a lifeline --------------------------------------
+    def host_of(self, shape):
+        """The lifeline a lifeline / activation box belongs to (None for anything else)."""
+        if shape is None:
+            return None
+        if shape.kind == "lifeline":
+            return shape
+        if shape.kind == "activation" and shape.host:
+            host = self.get(shape.host)
+            if host is not None and host.kind == "lifeline":
+                return host
+        return None
+
+    def boxes_of(self, life):
+        return [s for s in self.shapes if s.kind == "activation" and s.host == life.id]
+
+    def add_box(self, life, top, bottom):
+        top = max(top, life.y + min(36, life.h))
+        box = Shape(self.next_id, "activation", life.cx - BAR_W / 2, top, BAR_W,
+                    max(10, bottom - top), host=life.id)
+        self.next_id += 1
+        self.shapes.append(box)
+        return box
+
+    def box_for(self, end, y, top, bottom):
+        """The box a message meets at height y. 'end' itself when it is a box; for a lifeline a
+        box already there, or a new one from top to bottom. A box found is grown so that
+        it reaches from top to bottom (it is never made smaller)."""
+        if end.kind == "activation":
+            box = end
+        else:
+            box = next((b for b in self.boxes_of(end)
+                        if b.y - BAR_PAD <= y <= b.y + b.h + BAR_PAD), None)
+            if box is None:
+                return self.add_box(end, top, bottom)
+        if top < box.y:
+            box.h += box.y - top
+            box.y = top
+        if bottom > box.y + box.h:
+            box.h = bottom - box.y
+        return box
+
+    def cover_message(self, link):
+        """Grow the boxes a message is fastened to until they reach the message."""
+        y = self.msg_y(link)
+        for sid in (link.src, link.dst):
+            b = self.get(sid)
+            if b is not None and b.kind == "activation":
+                if y < b.y:
+                    b.h += b.y - y
+                    b.y = y
+                elif y > b.y + b.h:
+                    b.h = y - b.y
+
+    def add_message(self, kind, src, dst, y, reply=True):
+        """Draw a message between lifelines and / or boxes. Where it meets a lifeline a box is
+        made (or the box that is already there is used); a synchronous call also gets its
+        return message, with an empty value, a little below."""
+        ha, hb = self.host_of(src), self.host_of(dst)
+        if ha is None or hb is None:
+            return self.add_link(kind, src, dst, y=y)
+        if kind in ("create", "destroy"):
+            at = hb.y + min(36, hb.h) / 2 if kind == "create" else y
+            a = self.box_for(src, at, at - BAR_PAD, at + BAR_PAD)
+            return self.add_link(kind, a, hb, y=y)
+        if ha is hb:                                   # to itself: a loop on one box
+            a = self.box_for(src, y, y - BAR_PAD, y + SELF_LOOP_H + BAR_PAD)
+            return self.add_link(kind, a, a, y=y)
+        if kind == "sync":
+            y2 = y + REPLY_GAP
+            b = self.box_for(dst, y, y, y2)
+            a = self.box_for(src, y, y - BAR_PAD, y2 + BAR_PAD)
+        elif kind == "async":
+            b = self.box_for(dst, y, y, y + BAR_SHORT)
+            a = self.box_for(src, y, y - BAR_PAD, y + BAR_PAD)
+        else:                                          # return
+            b = self.box_for(dst, y, y - BAR_PAD, y + BAR_PAD)
+            a = self.box_for(src, y, y - BAR_PAD, y + BAR_PAD)
+        link = self.add_link(kind, a, b, y=y)
+        if kind == "sync" and reply:
+            link.reply = self.add_link("return", b, a, y=y2, label="").id
+        return link
+
+    def align_boxes(self):
+        """A box stays on its lifeline: centred on it, and not above its head."""
+        for s in self.shapes:
+            if s.kind != "activation":
+                continue
+            host = self.host_of(s)
+            if host is None:
+                continue
+            s.x = host.cx - s.w / 2
+            top = host.y + min(36, host.h)
+            if s.y < top:
+                s.y = top
+
+    def _convert_old_boxes(self):
+        """A sequence diagram saved while the boxes were only drawn (not stored): make real
+        boxes where they were shown, fasten the messages to them, and pair every call with
+        the return message that answered it."""
+        for s in self.shapes:                          # hand-placed boxes: find their lifeline
+            if s.kind == "activation" and not s.host:
+                life = next((l for l in self.shapes if l.kind == "lifeline"
+                             and l.x <= s.cx <= l.x + l.w), None)
+                if life is not None:
+                    s.host = life.id
+        made = {}
+        for sid, spans in self._derived_bars().items():
+            life = self.get(sid)
+            made[sid] = [self.add_box(life, top, bottom) for top, bottom in spans]
+        for l in self.links:
+            if l.kind not in SEQ_MESSAGES:
+                continue
+            y = self.msg_y(l)
+            for end in ("src", "dst"):
+                sh = self.get(getattr(l, end))
+                if sh is None or sh.kind != "lifeline":
+                    continue
+                if end == "dst" and l.kind in ("create", "destroy"):
+                    continue
+                box = next((b for b in made.get(sh.id, ()) if b.y - 1 <= y <= b.y + b.h + 1), None)
+                if box is not None:
+                    setattr(l, end, box.id)
+        used = set()
+        for l in sorted((l for l in self.links if l.kind == "sync"), key=self.msg_y):
+            a, b = self.host_of(self.get(l.src)), self.host_of(self.get(l.dst))
+            if a is None or b is None or a is b:
+                continue
+            for r in self.links:
+                if (r.kind == "return" and r.id not in used and self.msg_y(r) > self.msg_y(l)
+                        and self.host_of(self.get(r.src)) is b and self.host_of(self.get(r.dst)) is a):
+                    l.reply = r.id
+                    used.add(r.id)
+                    break
+
+    def _derived_bars(self):
+        """Only used to convert files saved when the boxes were not stored: the boxes the
+        messages between lifelines implied, as {lifeline id: [(top, bottom), ...]}.
 
         * a synchronous call: the receiver is busy from the call until its return message (or
           BAR_SHORT further down when there is none); the sender waits for the whole time
         * an asynchronous call: the receiver gets a short box, the sender a box at the message
         * create / destroy / return: a box on the lifeline that sends (and, for a return, receives)
         A create message makes no box on the new lifeline and a destroy message none on the
-        destroyed one. Nothing is stored: the boxes follow the messages."""
+        destroyed one."""
         lifes = {s.id: s for s in self.shapes if s.kind == "lifeline"}
-        sig = (tuple((l.id, l.kind, l.src, l.dst, l.y) for l in self.links
-                     if l.kind in SEQ_MESSAGES),
-               tuple((i, s.y, s.h) for i, s in lifes.items()))
-        cached = getattr(self, "_bars_cache", None)
-        if cached is not None and cached[0] == sig:
-            return cached[1]
         raw = {i: [] for i in lifes}
 
         def add(sid, top, bottom):
@@ -866,18 +1091,11 @@ class Diagram:
                 else:
                     joined.append((a, b))
             bars[sid] = joined
-        self._bars_cache = (sig, bars)
         return bars
 
     def seq_end_x(self, shape, other, y):
-        """x where a message at height y meets 'shape': the edge of its execution specification
-        box facing the other end, or the lifeline itself when there is no box there."""
-        if shape.kind == "lifeline":
-            for a, b in self.exec_bars().get(shape.id, ()):
-                if a - 1 <= y <= b + 1:
-                    side = 1 if (other is None or other.cx >= shape.cx) else -1
-                    return shape.cx + side * BAR_W / 2
-            return shape.cx
+        """x where a message meets 'shape': the edge of a box facing the other end, or the
+        lifeline itself."""
         return _seq_x(shape, other)
 
     def attached(self, host):
@@ -934,20 +1152,28 @@ class Diagram:
             x, y = src.x, src.y
             return [(x + src.w * 0.3, y), (x + src.w * 0.3, y - 32),
                     (x + src.w * 0.7, y - 32), (x + src.w * 0.7, y)]
+        a1 = src.anchor_point(link.src_anchor) if link.src_anchor else None
+        a2 = dst.anchor_point(link.dst_anchor) if link.dst_anchor else None
         if link.bends:
             first, last = link.bends[0], link.bends[-1]
-            p1 = src.edge_point(first[0], first[1])
-            p2 = dst.edge_point(last[0], last[1])
+            p1 = a1 or src.edge_point(first[0], first[1])
+            p2 = a2 or dst.edge_point(last[0], last[1])
             return [p1] + [tuple(b) for b in link.bends] + [p2]
-        p1 = src.edge_point(dst.cx, dst.cy)
-        p2 = dst.edge_point(src.cx, src.cy)
-        if dst.kind == "fork" and src.kind != "fork":
+        if a1 and a2:                         # both ends fixed: nothing is calculated
+            return [a1, a2]
+        p1 = a1 or src.edge_point(dst.cx, dst.cy)
+        p2 = a2 or dst.edge_point(src.cx, src.cy)
+        if a1:
+            p2 = a2 or dst.edge_point(*a1)
+        elif a2:
+            p1 = src.edge_point(*a2)
+        elif dst.kind == "fork" and src.kind != "fork":
             p1 = src.edge_point(*p2)          # aim at the attach point on the bar
         elif src.kind == "fork" and dst.kind != "fork":
             p2 = dst.edge_point(*p1)
         group = [l for l in self.links
                  if not l.bends and {l.src, l.dst} == {link.src, link.dst}]
-        if len(group) > 1:      # several links between the same two shapes
+        if len(group) > 1 and not (a1 or a2):   # several links between the same two shapes
             a, b = sorted((src, dst), key=lambda s: s.id)
             dx, dy = b.cx - a.cx, b.cy - a.cy
             n = math.hypot(dx, dy) or 1
@@ -957,11 +1183,30 @@ class Diagram:
             p2 = (p2[0] + ox, p2[1] + oy)
         return [p1, p2]
 
+    def freeze_link(self, link):
+        """Fasten both ends of a link where they are drawn right now, so that they stay on
+        that spot of their shapes when the shapes are moved or resized. Only a link the user
+        has not fixed yet is changed."""
+        src, dst = self.get(link.src), self.get(link.dst)
+        if self.dtype == "sequence" or src is None or dst is None or src is dst:
+            return
+        if link.src_anchor and link.dst_anchor:
+            return
+        pts = self.link_points(link)
+        if not link.src_anchor:
+            link.src_anchor = src.to_anchor(*pts[0])
+        if not link.dst_anchor:
+            link.dst_anchor = dst.to_anchor(*pts[-1])
+
+    def freeze_links(self):
+        for l in self.links:
+            self.freeze_link(l)
+
     def link_side(self, link):
         """Unit normal pointing away from the other links between the same two shapes
         (None when the link is alone or in the middle), so its label can sit outside."""
         src, dst = self.get(link.src), self.get(link.dst)
-        if self.dtype == "sequence" or src is dst or link.bends:
+        if self.dtype == "sequence" or src is dst or link.bends or link.src_anchor or link.dst_anchor:
             return None
         group = [l for l in self.links
                  if not l.bends and {l.src, l.dst} == {link.src, link.dst}]
@@ -1001,9 +1246,12 @@ class Diagram:
 
     # ---- saving ---------------------------------------------------------
     def to_dict(self):
-        return {"type": self.dtype, "name": self.name, "next_id": self.next_id,
-                "shapes": [s.to_dict() for s in self.shapes],
-                "links": [l.to_dict() for l in self.links]}
+        d = {"type": self.dtype, "name": self.name, "next_id": self.next_id,
+             "shapes": [s.to_dict() for s in self.shapes],
+             "links": [l.to_dict() for l in self.links]}
+        if self.dtype == "sequence":
+            d["seq_boxes"] = 1                 # the boxes are stored (older files: only drawn)
+        return d
 
     @staticmethod
     def from_dict(d):
@@ -1022,6 +1270,11 @@ class Diagram:
             diagram.links.append(Link.from_dict(ld))
         ids = [s.id for s in diagram.shapes] + [l.id for l in diagram.links]
         diagram.next_id = max([d.get("next_id", 1)] + [i + 1 for i in ids])
+        if diagram.dtype == "sequence":
+            if not d.get("seq_boxes"):
+                diagram._convert_old_boxes()
+            diagram.align_boxes()
+        diagram.freeze_links()            # files saved before fixed ends: fix them as drawn
         return diagram
 
 

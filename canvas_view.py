@@ -28,6 +28,7 @@ class CanvasView(tk.Frame):
         self.app = app
         self.diagram = None
         self.selection = []
+        self.member = None          # (shape, "attrs" | "ops" | "literals", index): a row selected inside a class
         self.tool = "select"
         self.sticky = False
         self.show_grid = True
@@ -139,6 +140,7 @@ class CanvasView(tk.Frame):
         c = self.canvas
         for s in d.shapes:
             s.fit()
+        d.align_boxes()                    # the boxes stay on their lifelines
         self.update_region(force=full)
         c.delete("dg")
         p = TkPainter(c, self.scale, "dg")
@@ -173,6 +175,14 @@ class CanvasView(tk.Frame):
                 c.create_line(g[1] * z, g[2] * z, g[1] * z, g[3] * z, fill=C["guide"], tags="ov")
             else:
                 c.create_line(g[2] * z, g[1] * z, g[3] * z, g[1] * z, fill=C["guide"], tags="ov")
+        if self.member is not None:
+            s, key, index = self.member
+            for k2, i2, top, bottom in model.member_rows(s):
+                if (k2, i2) == (key, index):
+                    box = (s.x * z + 2, (s.y + top) * z, (s.x + s.w) * z - 2, (s.y + bottom) * z)
+                    c.create_rectangle(*box, outline=C["accent"], fill=C["accent_soft"],
+                                       stipple="gray25", tags="ov")
+                    c.create_rectangle(*box, outline=C["accent"], width=1.5, tags="ov")
         if self.pending:
             self._draw_pending(c, z)
         if self.hover is not None:
@@ -285,11 +295,26 @@ class CanvasView(tk.Frame):
             self.canvas.yview_scroll(-d * 3, "units")
 
     # --------------------------------------------------------- selection
-    def select(self, objs):
+    def select(self, objs, member=None):
         self.selection = list(objs)
+        self.member = member
         self.draw_ov()
         self.redraw()
         self.app.selection_changed()
+
+    def select_member(self, shape, key, index):
+        """Select one attribute / operation / literal of a class on its own: the row is
+        marked in the diagram and the Properties panel shows just that row."""
+        self.select([shape], (shape, key, index))
+        self.app.props.focus_member(key, index)
+
+    def set_member(self, shape, key, index):
+        """The row selected in the Properties list changed: mark it in the diagram too."""
+        if index is None or shape not in self.selection:
+            self.member = None
+        else:
+            self.member = (shape, key, index)
+        self.draw_ov()
 
     def select_all(self):
         self.select(list(self.diagram.shapes) + list(self.diagram.links))
@@ -328,10 +353,13 @@ class CanvasView(tk.Frame):
         if self.diagram.dtype == "sequence" or l.src == l.dst:
             return None
         r = theme.px(7) / self.scale
+        pts = self.diagram.link_points(l)
+        for end, (ex, ey) in ((0, pts[0]), (1, pts[-1])):          # the two ends of the line
+            if abs(x - ex) <= r and abs(y - ey) <= r:
+                return ("end", end)
         for i, b in enumerate(l.bends):
             if abs(x - b[0]) <= r and abs(y - b[1]) <= r:
                 return ("bend", i)
-        pts = self.diagram.link_points(l)
         for i, (a, b) in enumerate(zip(pts, pts[1:])):
             mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
             if abs(x - mx) <= r and abs(y - my) <= r:
@@ -357,6 +385,11 @@ class CanvasView(tk.Frame):
         if lh:
             link = self.selection[0]
             self._drag_id += 1
+            if lh[0] == "end":                     # slide this end of the line along its shape
+                self.app.touch(("anchor", self._drag_id))
+                self.drag = {"type": "anchor", "link": link, "end": lh[1], "moved": True}
+                self.redraw()
+                return
             self.app.touch(("bend", self._drag_id))
             if lh[0] == "add":
                 link.bends.insert(lh[1], [self.snap(x), self.snap(y)])
@@ -393,6 +426,7 @@ class CanvasView(tk.Frame):
             if s not in self.selection:
                 self.select([s])
             self._start_move(s, x, y)
+            self.drag["member"] = model.member_at(s, x, y)      # a row of a class, if on one
             return
         l = d.link_at(x, y)
         if l is not None:
@@ -475,9 +509,17 @@ class CanvasView(tk.Frame):
                 self._drag_id += 1
                 self.app.touch(("msg", self._drag_id))
             dr["link"].y = max(0, self.snap(y))
+            self.diagram.cover_message(dr["link"])        # the boxes reach the message
             self.redraw()
         elif t == "bend":
             dr["link"].bends[dr["i"]] = [self.snap(x), self.snap(y)]
+            self.redraw()
+        elif t == "anchor":
+            l = dr["link"]
+            if dr["end"] == 0:
+                l.src_anchor = self.diagram.get(l.src).to_anchor(x, y)
+            else:
+                l.dst_anchor = self.diagram.get(l.dst).to_anchor(x, y)
             self.redraw()
         elif t == "split":
             s, i = dr["shape"], dr["i"]
@@ -585,7 +627,15 @@ class CanvasView(tk.Frame):
             if dr.get("moved"):
                 self._finish_link(self.diagram.shape_at(x, y), x, y)
             self.redraw()
-        elif t in ("move", "resize", "message", "bend", "split"):
+        elif t in ("move", "resize", "message", "bend", "split", "anchor"):
+            if t == "move" and not dr.get("moved") and not (ev.state & 0x1):
+                shape, row = dr["pressed"], dr.get("member")
+                if row is not None and shape in self.diagram.shapes:
+                    self.select_member(shape, row[0], row[1])       # just that row
+                    return
+                if self.member is not None and self.member[0] is shape:
+                    self.select([shape])                            # the header: the whole element
+                    return
             self.redraw()
             if dr.get("moved"):
                 self.app.edit_finished()
@@ -595,8 +645,23 @@ class CanvasView(tk.Frame):
         kind = dr["kind"]
         info = SHAPE_KINDS[kind]
         d = self.diagram
+        life = None
+        if kind == "activation":               # a box always sits on a lifeline
+            life = next((l for l in d.shapes if l.kind == "lifeline"
+                         and l.x <= dr["x0"] <= l.x + l.w), None)
+            if life is None:
+                self.app.set_status("Place the activation box on a lifeline.")
+                self.draw_ov()
+                return
         self.app.touch()
-        if dr["moved"] and not info.get("fixed"):
+        if life is not None:
+            if dr["moved"]:
+                top, bottom = sorted((self.snap(dr["y0"]), self.snap(dr["y1"])))
+            else:
+                top = self.snap(dr["y0"] - info["h"] / 2)
+                bottom = top + info["h"]
+            shape = d.add_box(life, top, bottom)
+        elif dr["moved"] and not info.get("fixed"):
             x1, x2 = sorted((dr["x0"], dr["x1"]))
             y1, y2 = sorted((dr["y0"], dr["y1"]))
             x1, x2, y1, y2 = (self.snap(v) for v in (x1, x2, y1, y2))
@@ -670,7 +735,11 @@ class CanvasView(tk.Frame):
             self.draw_ov()
             return
         self.app.touch()
-        link = d.add_link(kind, src, target, y=self.snap(y))
+        if d.dtype == "sequence":
+            link = d.add_message(kind, src, target, self.snap(y))   # boxes and the return message
+        else:
+            link = d.add_link(kind, src, target, y=self.snap(y))
+            d.freeze_link(link)             # the ends stay where they are when elements move
         self.select([link])
         self.app.structure_changed()
         if not self.sticky:
@@ -713,6 +782,8 @@ class CanvasView(tk.Frame):
             return
         x, y = self.pos(ev)
         lh = self._link_handle_at(x, y)
+        if lh and lh[0] == "end":
+            return
         if lh and lh[0] == "bend":
             self.app.touch()
             del self.selection[0].bends[lh[1]]
@@ -821,6 +892,11 @@ class CanvasView(tk.Frame):
     def delete_selected(self):
         if not self.selection or self.inline:
             return
+        if self.member is not None and len(self.selection) == 1 and self.member[0] is self.selection[0]:
+            _, key, index = self.member               # a row is selected: delete only that row
+            if self.app.props.remove_member(key, index):
+                self.redraw()
+                return
         self.app.touch()
         d = self.diagram
         for o in list(self.selection):
@@ -883,9 +959,14 @@ class CanvasView(tk.Frame):
             s = Shape.from_dict(nd)
             d.shapes.append(s)
             new.append(s)
+        for s in new:
+            if s.kind == "activation":               # its lifeline is the pasted copy (if copied)
+                s.host = idmap.get(s.host)
+        lmap = {}
         for ld in clip["links"]:
             nd = copy.deepcopy(ld)
             nd["id"] = d.next_id
+            lmap[ld["id"]] = nd["id"]
             d.next_id += 1
             nd["src"], nd["dst"] = idmap[ld["src"]], idmap[ld["dst"]]
             nd["bends"] = [[b[0] + off, b[1] + off] for b in ld["bends"]]
@@ -893,6 +974,9 @@ class CanvasView(tk.Frame):
             l = Link.from_dict(nd)
             d.links.append(l)
             new.append(l)
+        for l in new:
+            if isinstance(l, Link) and l.reply:
+                l.reply = lmap.get(l.reply)          # a call keeps its own return message
         self.select(new)
         self.app.structure_changed()
 

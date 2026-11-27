@@ -1,36 +1,30 @@
 """Code and model export of the class diagrams (no tkinter in this file).
 
-java_files(project)  ->  {"Name.java": source}   skeleton classes, as a modelling tool generates
-xmi(project)         ->  str                     XMI 2.5 model interchange file (UML class model)
+cs_files(project)  ->  {"Name.cs": source}   C# skeleton classes, as a modelling tool generates
 
-Rules follow the lectures: an attribute with multiplicity 0..* becomes a list, an
-association becomes a member variable named by its role, generalization is "extends",
-interface realization is "implements", a qualified association becomes a map.
+Rules: an attribute with multiplicity 0..* becomes a list, an association becomes a member
+variable named by its role, generalization is ": Base", interface realization is ": IName",
+a qualified association becomes a dictionary.
 """
 import re
-from xml.sax.saxutils import quoteattr
 
 from model import CLASS_LIKE
 
-JAVA_TYPES = {"string": "String", "integer": "int", "bool": "boolean", "date": "Date",
-              "double": "double", "float": "float", "long": "long", "short": "short",
-              "byte": "byte", "char": "char", "object": "Object"}
-BOXED = {"int": "Integer", "boolean": "Boolean", "double": "Double", "float": "Float",
-         "long": "Long", "short": "Short", "byte": "Byte", "char": "Character"}
-DEFAULTS = {"int": "0", "boolean": "false", "double": "0.0", "float": "0f", "long": "0L",
-            "short": "0", "byte": "0", "char": "'\\0'", "void": None}
-VIS_JAVA = {"+": "public ", "-": "private ", "#": "protected ", "~": ""}
-VIS_XMI = {"+": "public", "-": "private", "#": "protected", "~": "package"}
+CS_TYPES = {"string": "string", "integer": "int", "int": "int", "bool": "bool",
+            "boolean": "bool", "date": "DateTime", "double": "double", "float": "float",
+            "long": "long", "short": "short", "byte": "byte", "char": "char",
+            "object": "object", "void": "void"}
+VIS_CS = {"+": "public ", "-": "private ", "#": "protected ", "~": "internal "}
+
+
+def cstype(t):
+    t = (t or "").strip()
+    return CS_TYPES.get(t.lower(), t) if t else "object"
 
 
 def _ident(name, fallback="Unnamed"):
     name = re.sub(r"\W", "", name or "")
     return name if name and not name[0].isdigit() else (fallback if not name else "_" + name)
-
-
-def jtype(t):
-    t = (t or "").strip()
-    return JAVA_TYPES.get(t.lower(), t) if t.lower() in JAVA_TYPES else (t or "Object")
 
 
 def is_many(mult):
@@ -49,14 +43,12 @@ def _decap(name):
 
 
 def _field_type(typ, mult, qual=""):
-    t = jtype(typ)
+    t = cstype(typ)
     if qual:
-        key = jtype(qual.split(":")[-1].strip() or "Object")
-        return "Map<%s, %s>" % (BOXED.get(key, key), BOXED.get(t, t)), \
-               "new HashMap<%s, %s>()" % (BOXED.get(key, key), BOXED.get(t, t))
+        key = cstype(qual.split(":")[-1].strip() or "object")
+        return "Dictionary<%s, %s>" % (key, t), "new Dictionary<%s, %s>()" % (key, t)
     if is_many(mult):
-        b = BOXED.get(t, t)
-        return "List<%s>" % b, "new ArrayList<%s>()" % b
+        return "List<%s>" % t, "new List<%s>()" % t
     return t, None
 
 
@@ -75,11 +67,10 @@ def class_diagram_items(project):
     return by_name, links
 
 
-# ------------------------------------------------------------------ Java
-def java_files(project):
+# ------------------------------------------------------------------ C#
+def cs_files(project):
     by_name, links = class_diagram_items(project)
     ext, impl, fields, uses = {}, {}, {}, {}
-    imports = {}
     for d, l in links:
         a, b = d.get(l.src), d.get(l.dst)
         if a is None or b is None or a.kind not in CLASS_LIKE or b.kind not in CLASS_LIKE:
@@ -95,7 +86,7 @@ def java_files(project):
                 typ, init = _field_type(target.name, mult, qual)
                 name = _ident(role or _decap(target.name))
                 fields.setdefault(owner.name, []).append(
-                    (VIS_JAVA.get(vis or "-", "private "), typ, name, init, l.kind))
+                    (VIS_CS.get(vis or "-", "private "), typ, name, init, l.kind))
             dst_nav = (l.nav in ("target", "both") or l.dst_role or
                        l.kind in ("aggregation", "composition"))
             src_nav = l.nav in ("source", "both") or l.src_role
@@ -105,7 +96,7 @@ def java_files(project):
                 add(b, a, l.src_role, l.src_vis, l.src_label, l.dst_qual)
 
     def sig(o):
-        return (o["name"], tuple(jtype(p["type"]) for p in o["params"]))
+        return (o["name"], tuple(cstype(p["type"]) for p in o["params"]))
 
     def ancestors(n):
         out, todo = [], list(ext.get(n, []) + impl.get(n, []))
@@ -120,8 +111,8 @@ def java_files(project):
         return s.kind == "class" and (s.abstract or any(o.get("abstract") for o in s.ops))
 
     def missing_ops(n):
-        """Operations a concrete class inherits as abstract / from an interface and
-        has to implement (the generator writes them as stubs, like Modelio does)."""
+        """Operations a concrete class inherits as abstract / from an interface and has to
+        implement: [(operation, True when it comes from an abstract class)]."""
         s = by_name[n]
         if s.kind != "class" or is_abstract(s):
             return []
@@ -134,219 +125,80 @@ def java_files(project):
             for o in sx.ops:
                 if (sx.kind == "interface" or o.get("abstract")) and sig(o) not in done \
                         and sig(o) not in seen:
-                    todo.append(o)
+                    todo.append((o, sx.kind != "interface"))
                     seen.add(sig(o))
         return todo
 
+    def params_of(o):
+        out = []
+        for p in o["params"]:
+            txt = "%s %s" % (cstype(p["type"]), _ident(p["name"], "arg"))
+            if p.get("default"):
+                txt += " = " + p["default"]
+            out.append(txt)
+        return ", ".join(out)
+
+    def method(o, indent, mods, body=True, override=False):
+        ret = cstype(o["ret"]) if o["ret"] else "void"
+        head = "%s%s%s%s %s(%s)" % (indent, mods, "override " if override else "", ret,
+                                    _ident(o["name"], "Operation"), params_of(o))
+        if not body:
+            return [head + ";"]
+        return [head, indent + "{", indent + "    throw new NotImplementedException();",
+                indent + "}"]
+
     files = {}
     for name, s in by_name.items():
-        if name.lower() in JAVA_TYPES:
-            continue                      # built-in type (date -> java.util.Date): no file
-        out, need = [], set()
+        if name.lower() in CS_TYPES:
+            continue                      # a built-in type (date -> DateTime): no file of its own
+        out = []
         cname = _ident(name)
         if s.doc.strip():
-            out += ["/**"] + [" * " + ln for ln in s.doc.strip().splitlines()] + [" */"]
+            out += ["/// <summary>"] + ["/// " + ln for ln in s.doc.strip().splitlines()] + ["/// </summary>"]
         if s.kind == "enum":
-            lits = ", ".join(_ident(x["name"], "LITERAL") for x in s.literals)
-            out.append("public enum %s {" % cname)
-            out.append("    " + lits)
-            out.append("}")
+            lits = ", ".join(_ident(x["name"], "Literal") for x in s.literals)
+            out += ["public enum %s" % cname, "{", "    " + lits, "}"]
         else:
             kw = "interface" if s.kind == "interface" else "class"
             head = "public " + ("abstract " if is_abstract(s) else "") + kw + " " + cname
             parents = [_ident(p) for p in ext.get(name, [])]
             ifaces = [_ident(p) for p in impl.get(name, [])]
-            if kw == "interface":
-                if parents + ifaces:
-                    head += " extends " + ", ".join(parents + ifaces)
-            else:
-                if parents:
-                    head += " extends " + parents[0]
-                if ifaces:
-                    head += " implements " + ", ".join(ifaces)
-            out.append(head + " {")
+            bases = parents[:1] + ifaces if kw == "class" else parents + ifaces
+            if bases:
+                head += " : " + ", ".join(bases)
+            out += [head, "{"]
             if kw == "class":
                 for a in s.attrs:
                     typ, init = _field_type(a["type"], a["mult"])
                     if init is None and a.get("default"):
                         init = a["default"]
-                    line = "    %s%s%s%s %s" % (VIS_JAVA.get(a["vis"], "private "),
+                    line = "    %s%s%s%s %s" % (VIS_CS.get(a["vis"], "private "),
                                                 "static " if a.get("static") else "",
-                                                "final " if a.get("readonly") else "",
+                                                "readonly " if a.get("readonly") else "",
                                                 typ, _ident(a["name"], "attribute"))
                     out.append(line + ((" = " + init) if init else "") + ";")
-                    need.add(typ)
                 for vis, typ, fname, init, kind in fields.get(name, []):
                     out.append("    %s%s %s%s;" % (vis, typ, fname, (" = " + init) if init else ""))
-                    need.add(typ)
             for o in s.ops:
-                ret = jtype(o["ret"]) if o["ret"] else "void"
-                params = ", ".join("%s %s" % (jtype(p["type"]), _ident(p["name"], "arg"))
-                                   for p in o["params"])
-                need.update([ret] + [jtype(p["type"]) for p in o["params"]])
                 if kw == "interface":
-                    out.append("    %s %s(%s);" % (ret, _ident(o["name"], "operation"), params))
+                    out += method(o, "    ", "", body=False)
                     continue
-                mods = VIS_JAVA.get(o["vis"], "public ") + ("static " if o.get("static") else "")
+                mods = VIS_CS.get(o["vis"], "public ") + ("static " if o.get("static") else "")
                 if o.get("abstract"):
-                    out.append("    %sabstract %s %s(%s);" % (mods, ret, _ident(o["name"], "operation"), params))
+                    out += method(o, "    ", mods + "abstract ", body=False)
                 else:
-                    out.append("    %s%s %s(%s) {" % (mods, ret, _ident(o["name"], "operation"), params))
-                    out.append("        // TODO: implement")
-                    dflt = DEFAULTS.get(ret, "null")
-                    if dflt is not None:
-                        out.append("        return %s;" % dflt)
-                    out.append("    }")
-            for o in missing_ops(name):
-                ret = jtype(o["ret"]) if o["ret"] else "void"
-                params = ", ".join("%s %s" % (jtype(p["type"]), _ident(p["name"], "arg"))
-                                   for p in o["params"])
-                out.append("    @Override")
-                out.append("    public %s %s(%s) {" % (ret, _ident(o["name"], "operation"), params))
-                out.append("        // TODO: implement")
-                dflt = DEFAULTS.get(ret, "null")
-                if dflt is not None:
-                    out.append("        return %s;" % dflt)
-                out.append("    }")
+                    out += method(o, "    ", mods)
+            for o, from_class in missing_ops(name):
+                out += method(o, "    ", "public ", override=from_class)
             for u in sorted(set(uses.get(name, []))):
-                if u.lower() not in JAVA_TYPES:
+                if u.lower() not in CS_TYPES:
                     out.append("    // dependency: uses %s" % u)
             out.append("}")
         text = "\n".join(out)
-        head = []
-        if re.search(r"\bList<|\bArrayList<", text):
-            head += ["import java.util.List;", "import java.util.ArrayList;"]
-        if "Map<" in text:
-            head += ["import java.util.Map;", "import java.util.HashMap;"]
-        if re.search(r"\bDate\b", text):
-            head.append("import java.util.Date;")
-        files[cname + ".java"] = ("\n".join(head) + "\n\n" if head else "") + text + "\n"
+        usings = []
+        if "NotImplementedException" in text or re.search(r"\bDateTime\b", text):
+            usings.append("using System;")
+        if re.search(r"\b(List|Dictionary)<", text):
+            usings.append("using System.Collections.Generic;")
+        files[cname + ".cs"] = ("\n".join(usings) + "\n\n" if usings else "") + text + "\n"
     return files
-
-
-# ------------------------------------------------------------------ XMI
-def xmi(project):
-    by_name, links = class_diagram_items(project)
-    ids = {}
-
-    def sid(prefix, key):
-        return ids.setdefault((prefix, key), "%s_%d" % (prefix, len(ids) + 1))
-
-    types = {}                                      # primitive type name -> id
-
-    def type_ref(name):
-        if name in by_name:
-            return sid("c", name)
-        if name not in types:
-            types[name] = sid("t", name)
-        return types[name]
-
-    def mult(lo, hi, indent):
-        return ('%s<lowerValue xmi:type="uml:LiteralInteger" value="%s"/>\n'
-                '%s<upperValue xmi:type="uml:LiteralUnlimitedNatural" value="%s"/>\n'
-                % (indent, lo, indent, hi))
-
-    def bounds(m):
-        m = (m or "").strip()
-        if not m:
-            return "1", "1"
-        if ".." in m:
-            lo, hi = [x.strip() for x in m.split("..", 1)]
-        else:
-            lo = hi = m
-        lo = "0" if lo in ("*", "n", "m") else lo
-        return lo, ("*" if hi in ("*", "n", "m") else hi)
-
-    rels = {}                                       # owner name -> [xml]
-    assoc_xml = []
-    for d, l in links:
-        a, b = d.get(l.src), d.get(l.dst)
-        if a is None or b is None or a.kind not in CLASS_LIKE or b.kind not in CLASS_LIKE:
-            continue
-        if l.kind == "generalization":
-            rels.setdefault(a.name, []).append(
-                '      <generalization xmi:id="%s" general="%s"/>' % (sid("g", l.id), sid("c", b.name)))
-        elif l.kind == "realization":
-            assoc_xml.append(
-                '    <packagedElement xmi:type="uml:InterfaceRealization" xmi:id="%s" name=%s '
-                'client="%s" supplier="%s" contract="%s"/>' % (
-                    sid("ir", l.id), quoteattr(l.label or ""), sid("c", a.name), sid("c", b.name),
-                    sid("c", b.name)))
-        elif l.kind == "dependency":
-            assoc_xml.append(
-                '    <packagedElement xmi:type="uml:Dependency" xmi:id="%s" name=%s '
-                'client="%s" supplier="%s"/>' % (
-                    sid("dep", l.id), quoteattr(l.label or ""), sid("c", a.name),
-                    sid("c", b.name)))
-        elif l.kind in ("association", "aggregation", "composition"):
-            e1, e2 = sid("e", "%d.src" % l.id), sid("e", "%d.dst" % l.id)
-            agg = {"aggregation": "shared", "composition": "composite"}.get(l.kind, "none")
-            lo1, hi1 = bounds(l.src_label)
-            lo2, hi2 = bounds(l.dst_label)
-            vis1 = VIS_XMI.get(l.src_vis or "+", "public")
-            vis2 = VIS_XMI.get(l.dst_vis or "+", "public")
-            nav_dst = l.nav in ("target", "both")
-            nav_src = l.nav in ("source", "both")
-            nav = " ".join(x for x, on in ((e1, nav_src), (e2, nav_dst)) if on)
-            # the diamond sits at the source (the whole); the part end carries the kind
-            end = ('      <ownedEnd xmi:id="%s" name=%s visibility="%s" type="%s" association="%s"'
-                   ' aggregation="%s">\n%s      </ownedEnd>')
-            assoc_xml.append(
-                '    <packagedElement xmi:type="uml:Association" xmi:id="%s" name=%s memberEnd="%s %s"%s>\n'
-                '%s\n%s\n    </packagedElement>' % (
-                    sid("as", l.id), quoteattr(l.label or ""), e1, e2,
-                    (' navigableOwnedEnd="%s"' % nav) if nav else "",
-                    end % (e1, quoteattr(l.src_role or ""), vis1, sid("c", a.name), sid("as", l.id),
-                           "none", mult(lo1, hi1, "        ")),
-                    end % (e2, quoteattr(l.dst_role or ""), vis2, sid("c", b.name), sid("as", l.id),
-                           agg, mult(lo2, hi2, "        "))))
-
-    body = []
-    for name, s in by_name.items():
-        cid = sid("c", name)
-        kind = {"interface": "uml:Interface", "enum": "uml:Enumeration",
-                "datatype": "uml:DataType"}.get(s.kind, "uml:Class")
-        attrs = ' isAbstract="true"' if s.abstract and s.kind == "class" else ""
-        el = ['    <packagedElement xmi:type="%s" xmi:id="%s" name=%s%s>' % (kind, cid, quoteattr(name), attrs)]
-        if s.doc.strip():
-            el.append('      <ownedComment xmi:id="%s" body=%s/>' % (sid("cm", name), quoteattr(s.doc.strip())))
-        el += rels.get(name, [])
-        if s.kind == "enum":
-            for lit in s.literals:
-                el.append('      <ownedLiteral xmi:id="%s" name=%s/>' % (
-                    sid("lit", name + "." + lit["name"]), quoteattr(lit["name"])))
-        else:
-            for a in s.attrs:
-                lo, hi = bounds(a["mult"])
-                el.append('      <ownedAttribute xmi:id="%s" name=%s visibility="%s" type="%s"%s%s%s>' % (
-                    sid("at", name + "." + a["name"]), quoteattr(a["name"]),
-                    VIS_XMI.get(a["vis"], "private"), type_ref(a["type"] or "int"),
-                    ' isStatic="true"' if a.get("static") else "",
-                    ' isReadOnly="true"' if a.get("readonly") else "",
-                    "" if not a.get("default") else ""))
-                el.append(mult(lo, hi, "        ").rstrip("\n"))
-                if a.get("default"):
-                    el.append('        <defaultValue xmi:type="uml:LiteralString" value=%s/>' % quoteattr(a["default"]))
-                el.append("      </ownedAttribute>")
-            for o in s.ops:
-                key = name + "." + o["name"] + "(" + ",".join(p["type"] for p in o["params"]) + ")"
-                el.append('      <ownedOperation xmi:id="%s" name=%s visibility="%s"%s%s>' % (
-                    sid("op", key), quoteattr(o["name"]), VIS_XMI.get(o["vis"], "public"),
-                    ' isStatic="true"' if o.get("static") else "",
-                    ' isAbstract="true"' if (o.get("abstract") or s.kind == "interface") else ""))
-                for p in o["params"]:
-                    el.append('        <ownedParameter xmi:id="%s" name=%s direction="in" type="%s"/>' % (
-                        sid("pa", key + "." + p["name"]), quoteattr(p["name"]), type_ref(p["type"] or "int")))
-                if o["ret"] and o["ret"] != "void":
-                    el.append('        <ownedParameter xmi:id="%s" direction="return" type="%s"/>' % (
-                        sid("rt", key), type_ref(o["ret"])))
-                el.append("      </ownedOperation>")
-        el.append("    </packagedElement>")
-        body.append("\n".join(el))
-    prim = ['    <packagedElement xmi:type="uml:PrimitiveType" xmi:id="%s" name=%s/>' % (i, quoteattr(n))
-            for n, i in types.items()]
-    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<xmi:XMI xmi:version="2.5.1" xmlns:xmi="http://www.omg.org/spec/XMI/20131001" '
-            'xmlns:uml="http://www.omg.org/spec/UML/20161101">\n'
-            '  <uml:Model xmi:id="model" name=%s>\n%s\n  </uml:Model>\n</xmi:XMI>\n' % (
-                quoteattr(project.name or ""), "\n".join(prim + body + assoc_xml)))

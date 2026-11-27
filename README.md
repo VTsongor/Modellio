@@ -9,7 +9,7 @@ Windows and Linux.
 |---|---|---|
 | Class | class (abstract, static members, stereotype), interface, enumeration, data type | association (roles, multiplicity, navigability, role visibility, qualifier, self-loop), aggregation, composition, generalization, realization, dependency |
 | Use case | actor (primary / secondary, stereotype), use case (with extension points), system boundary | association, include, extend (extension point + condition), generalization |
-| Sequence | lifeline (`name : Type`), execution specification, combined fragment alt / opt / loop / par (draggable operand dividers) | synchronous, asynchronous, return, self message, create (to the lifeline head), destroy (ends in an X) |
+| Sequence | lifeline (`name : Type`), activation box on a lifeline, combined fragment alt / opt / loop / par (draggable operand dividers) | synchronous, asynchronous, return, self message, create (to the lifeline head), destroy (ends in an X) |
 | Activity | initial, action, call activity, accept event, time event, send signal, decision / merge, fork / join, object node, pin, final, flow final, partition (swimlane), interruptible region | control flow (guard), object flow, exception flow |
 | State machine | initial, state (entry / do / exit, internal activities), composite state with 1-4 regions, submachine state, decision, fork / join, history H / H\*, entry / exit points, final, terminate | transition (event [guard] / action) |
 
@@ -64,15 +64,27 @@ one (File > Open) to begin; the menus and buttons that need a project are greyed
   click the source, then the target). Combinations that make no sense (e.g. an include between two
   actors) are refused, and the target highlights red or green while you drag. Click the same
   element twice to make a self-loop. Drag the dot in the middle of a selected link to bend it.
+* A link stays fastened to the spot of the element where you drew it: moving or resizing the
+  element does not make the line slide to another side. To move an end, select the link and drag
+  the green dot at that end along the element's border.
 * Sequence diagrams: connect two lifelines with a message. A synchronous call is a solid line with a
-  filled arrowhead, and its answer is a separate Return message (dashed line, open arrowhead). An
-  asynchronous call is a solid line with an open arrowhead. Create (solid, open arrowhead, ends at
-  the head of the new lifeline) and destroy (solid, open arrowhead, ends in an X on the lifeline)
-  are drawn with their stereotype. The little boxes on the lifelines (execution specifications)
-  appear by themselves wherever a message starts or ends: the receiver of a synchronous call has a
-  box until its Return message, an asynchronous call gives the receiver a short box, and the
-  arrows start and end on the edges of the boxes. The boxes follow the messages when you drag them.
-  The Activation bar element in the palette is only for adding a box by hand.
+  filled arrowhead and it gets its answer by itself: a Return message (dashed line, open arrowhead)
+  is drawn a little below it. What the call returns is the "Returns" field in the call's Properties
+  (or the Return message's own name); it can stay empty. Deleting the call deletes its return too.
+  An asynchronous call is a solid line with an open arrowhead. Create (solid, open arrowhead,
+  ends at the head of the new lifeline) and destroy (solid, open arrowhead, ends in an X on the
+  lifeline) are drawn with their stereotype. A message to the same lifeline is drawn as a loop.
+* The little boxes on a lifeline (activation boxes) are elements of their own. Where a message is
+  drawn to or from a lifeline, a box is made there (or the box already at that height is used).
+  Click a box to select it, drag its handles to change its height and width, or type its size in
+  the Properties panel. Draw a message to or from a box instead of the lifeline to connect to
+  that box, and no new box is made. The box stays centred on its lifeline and moves sideways with
+  it; Delete on a box removes the box and leaves its messages on the lifeline. The Activation box
+  tool in the palette adds one by hand (click or drag on a lifeline).
+* Inside a class, interface, data type or enumeration, click one attribute, operation or literal
+  to select just that row: it is marked in the diagram and the Properties panel shows only that
+  row's form. Delete removes only that row. Click the header to select the whole element again;
+  dragging from a row still moves the element.
 * Rename with F2 or a double-click. Right-click for the context menu (rename, clipboard, bring to
   front / send to back, straighten line, ...).
 * Move elements with the mouse or the arrow keys (Shift = 10 px). Move a composite state or
@@ -160,12 +172,10 @@ diagram changes).
   their text" is off is exported the way it looks on screen. Needs a TrueType font on the
   computer: Segoe UI or Arial on Windows, DejaVu Sans / Liberation / Noto on Linux.
 * File > Export diagram as SVG: the vector version.
-* File > Export Java code (class diagrams): one `.java` skeleton per class, interface and
-  enumeration with attributes, `List` for multiplicities of `0..*`, fields from association
-  roles, `extends` / `implements`, and stubs for inherited abstract operations.
-* File > Export XMI model (class diagrams): UML 2.5 XMI of the class model (classes, interfaces,
-  enumerations, attributes, operations, associations with their ends, generalizations,
-  realizations, dependencies).
+* File > Export C# code (class diagrams): one `.cs` skeleton per class, interface and
+  enumeration with fields for the attributes, `List<T>` for multiplicities of `0..*`, fields from
+  association roles, `: Base, IName` for generalization and realization, and stubs for inherited
+  abstract operations. The methods throw `NotImplementedException`.
 
 ### Keyboard and mouse
 
@@ -174,7 +184,7 @@ diagram changes).
 | Ctrl+N / O / S, Ctrl+Shift+S | new / open / save / save as |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Ctrl+C / X / V / D | copy, cut, paste, duplicate |
-| Delete, Ctrl+A | delete, select all |
+| Delete, Ctrl+A | delete (the selected row of a class, if one is selected), select all |
 | F2 or double-click | rename |
 | Arrow keys (+Shift) | nudge 1 px (10 px) |
 | Shift+click, drag on empty space | multi-select |
