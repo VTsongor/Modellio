@@ -346,6 +346,9 @@ def draw_shape(p, s, C, d=None):
                color=theme.text_on(s.fill, ink) if s.fill else ink)
         end = d.destroy_y(s) if d is not None else None
         p.line([(cx, y + head), (cx, end if end is not None else y + h)], line, 1.1, dash=True)
+        for top, bottom in (d.exec_bars().get(s.id, ()) if d is not None else ()):
+            p.rect(cx - model.BAR_W / 2, top, cx + model.BAR_W / 2, bottom,    # execution specification
+                   fill=C["f_activation"], outline=line, width=1.3)
         if end is not None:                  # destruction occurrence
             p.line([(cx - 9, end - 9), (cx + 9, end + 9)], line, 2.2)
             p.line([(cx - 9, end + 9), (cx + 9, end - 9)], line, 2.2)

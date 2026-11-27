@@ -64,6 +64,15 @@ one (File > Open) to begin; the menus and buttons that need a project are greyed
   click the source, then the target). Combinations that make no sense (e.g. an include between two
   actors) are refused, and the target highlights red or green while you drag. Click the same
   element twice to make a self-loop. Drag the dot in the middle of a selected link to bend it.
+* Sequence diagrams: connect two lifelines with a message. A synchronous call is a solid line with a
+  filled arrowhead, and its answer is a separate Return message (dashed line, open arrowhead). An
+  asynchronous call is a solid line with an open arrowhead. Create (solid, open arrowhead, ends at
+  the head of the new lifeline) and destroy (solid, open arrowhead, ends in an X on the lifeline)
+  are drawn with their stereotype. The little boxes on the lifelines (execution specifications)
+  appear by themselves wherever a message starts or ends: the receiver of a synchronous call has a
+  box until its Return message, an asynchronous call gives the receiver a short box, and the
+  arrows start and end on the edges of the boxes. The boxes follow the messages when you drag them.
+  The Activation bar element in the palette is only for adding a box by hand.
 * Rename with F2 or a double-click. Right-click for the context menu (rename, clipboard, bring to
   front / send to back, straighten line, ...).
 * Move elements with the mouse or the arrow keys (Shift = 10 px). Move a composite state or

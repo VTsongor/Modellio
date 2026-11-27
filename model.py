@@ -115,7 +115,7 @@ LINK_KINDS = {
     "sync": {"title": "Synchronous message", "dash": False, "src": "none", "dst": "filled", "label": "message"},
     "async": {"title": "Asynchronous message", "dash": False, "src": "none", "dst": "open", "label": "signal"},
     "return": {"title": "Return message", "dash": True, "src": "none", "dst": "open", "label": ""},
-    "create": {"title": "Create message", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "create": {"title": "Create message", "dash": False, "src": "none", "dst": "open", "label": ""},
     "destroy": {"title": "Destroy message", "dash": False, "src": "none", "dst": "open", "label": ""},
     "objectflow": {"title": "Object flow", "dash": False, "src": "none", "dst": "open", "label": ""},
     "exception": {"title": "Exception flow", "dash": False, "src": "none", "dst": "open", "label": ""},
@@ -709,6 +709,13 @@ def can_link(dtype, kind, src, dst):
     return True
 
 
+SEQ_MESSAGES = ("sync", "async", "return", "create", "destroy")
+BAR_W = 14          # width of the execution specification boxes drawn on a lifeline
+BAR_PAD = 8         # a box reaches this far above / below the message that starts or ends it
+BAR_SHORT = 40      # length of the box of a call that gets no answer (asynchronous, or no return)
+SELF_LOOP_H = 24    # height of a message a lifeline sends to itself
+
+
 def _seq_x(shape, other):
     if shape.kind == "activation":
         if other is None or other.cx >= shape.cx:
@@ -785,6 +792,94 @@ class Diagram:
         ys = [l.y for l in self.links if l.kind == "destroy" and l.dst == shape.id]
         return min(ys) if ys else None
 
+    # ---- execution specifications (the little boxes on a lifeline) ----------------------
+    def msg_y(self, link):
+        """The height a sequence message is drawn at (a create message meets the lifeline head)."""
+        dst = self.get(link.dst)
+        if link.kind == "create" and dst is not None and dst.kind == "lifeline":
+            return dst.y + min(36, dst.h) / 2
+        return link.y
+
+    def exec_bars(self):
+        """The execution specifications the messages between lifelines imply, as
+        {lifeline id: [(top, bottom), ...]} with overlapping boxes joined.
+
+        * a synchronous call: the receiver is busy from the call until its return message (or
+          BAR_SHORT further down when there is none); the sender waits for the whole time
+        * an asynchronous call: the receiver gets a short box, the sender a box at the message
+        * create / destroy / return: a box on the lifeline that sends (and, for a return, receives)
+        A create message makes no box on the new lifeline and a destroy message none on the
+        destroyed one. Nothing is stored: the boxes follow the messages."""
+        lifes = {s.id: s for s in self.shapes if s.kind == "lifeline"}
+        sig = (tuple((l.id, l.kind, l.src, l.dst, l.y) for l in self.links
+                     if l.kind in SEQ_MESSAGES),
+               tuple((i, s.y, s.h) for i, s in lifes.items()))
+        cached = getattr(self, "_bars_cache", None)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+        raw = {i: [] for i in lifes}
+
+        def add(sid, top, bottom):
+            if sid in raw:
+                raw[sid].append((top, bottom))
+
+        msgs = sorted((l for l in self.links if l.kind in SEQ_MESSAGES),
+                      key=lambda l: (self.msg_y(l), l.id))
+        answered = set()
+        for l in msgs:
+            y = self.msg_y(l)
+            if l.src == l.dst:                                   # a message to itself
+                add(l.src, y - BAR_PAD, y + SELF_LOOP_H + BAR_PAD)
+            elif l.kind == "sync":
+                reply = next((r for r in msgs if r.kind == "return" and r.id not in answered
+                              and r.src == l.dst and r.dst == l.src and self.msg_y(r) > y), None)
+                if reply is not None:
+                    answered.add(reply.id)
+                    end = self.msg_y(reply)
+                    add(l.dst, y, end)
+                    add(l.src, y - BAR_PAD, end + BAR_PAD)
+                else:
+                    add(l.dst, y, y + BAR_SHORT)
+                    add(l.src, y - BAR_PAD, y + BAR_PAD)
+            elif l.kind == "async":
+                add(l.dst, y, y + BAR_SHORT)
+                add(l.src, y - BAR_PAD, y + BAR_PAD)
+            elif l.kind == "return":
+                add(l.src, y - BAR_PAD, y + BAR_PAD)
+                add(l.dst, y - BAR_PAD, y + BAR_PAD)
+            else:                                                # create, destroy
+                add(l.src, y - BAR_PAD, y + BAR_PAD)
+        bars = {}
+        for sid, spans in raw.items():
+            sh = lifes[sid]
+            top_limit = sh.y + min(36, sh.h)                     # below the head
+            end = self.destroy_y(sh)
+            joined = []
+            for a, b in sorted(spans):
+                a = max(a, top_limit)
+                if end is not None:
+                    b = min(b, end)
+                if b <= a:
+                    continue
+                if joined and a <= joined[-1][1] + 6:
+                    joined[-1] = (joined[-1][0], max(joined[-1][1], b))
+                else:
+                    joined.append((a, b))
+            bars[sid] = joined
+        self._bars_cache = (sig, bars)
+        return bars
+
+    def seq_end_x(self, shape, other, y):
+        """x where a message at height y meets 'shape': the edge of its execution specification
+        box facing the other end, or the lifeline itself when there is no box there."""
+        if shape.kind == "lifeline":
+            for a, b in self.exec_bars().get(shape.id, ()):
+                if a - 1 <= y <= b + 1:
+                    side = 1 if (other is None or other.cx >= shape.cx) else -1
+                    return shape.cx + side * BAR_W / 2
+            return shape.cx
+        return _seq_x(shape, other)
+
     def attached(self, host):
         """Pins / entry and exit points sitting on the border of a shape: they move with it."""
         if host.kind in ACTIVITY_NODES:
@@ -825,17 +920,16 @@ class Diagram:
     def link_points(self, link):
         src, dst = self.get(link.src), self.get(link.dst)
         if self.dtype == "sequence":
-            y = link.y
+            y = self.msg_y(link)
             if link.kind == "create" and dst.kind == "lifeline":
-                y = dst.y + min(36, dst.h) / 2          # arrow ends at the lifeline's head
-                x_dst = dst.x if src.cx < dst.cx else dst.x + dst.w
-                return [(_seq_x(src, dst), y), (x_dst, y)]
+                x_dst = dst.x if src.cx < dst.cx else dst.x + dst.w     # ends at the lifeline's head
+                return [(self.seq_end_x(src, dst, y), y), (x_dst, y)]
             if link.kind == "destroy" and dst.kind == "lifeline":
-                return [(_seq_x(src, dst), y), (dst.cx, y)]
+                return [(self.seq_end_x(src, dst, y), y), (dst.cx, y)]
             if src is dst:
-                x = _seq_x(src, None)
-                return [(x, y), (x + 48, y), (x + 48, y + 24), (x, y + 24)]
-            return [(_seq_x(src, dst), y), (_seq_x(dst, src), y)]
+                x = self.seq_end_x(src, None, y)
+                return [(x, y), (x + 48, y), (x + 48, y + SELF_LOOP_H), (x, y + SELF_LOOP_H)]
+            return [(self.seq_end_x(src, dst, y), y), (self.seq_end_x(dst, src, y), y)]
         if src is dst:
             x, y = src.x, src.y
             return [(x + src.w * 0.3, y), (x + src.w * 0.3, y - 32),

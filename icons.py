@@ -355,7 +355,7 @@ def ic_flow(r, I): _link(r, I, dst="open")
 def ic_notelink(r, I): _link(r, I, dash=True)
 
 
-def ic_create(r, I): _link(r, I, dash=True, dst="open")
+def ic_create(r, I): _link(r, I, dash=False, dst="open")
 
 
 def ic_destroy(r, I):
