@@ -38,7 +38,7 @@ class App:
         h = min(px(880), root.winfo_screenheight() - 100)
         root.geometry("%dx%d+%d+%d" % (w, h, (root.winfo_screenwidth() - w) // 2, 30))
         root.minsize(min(px(980), w), min(px(600), h))
-        theme.set_theme("light")
+        theme.set_theme("dark")                # dark is the default, View > Switch theme toggles
         theme.apply_style(root)
         self._metrics()
 

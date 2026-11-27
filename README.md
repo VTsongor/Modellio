@@ -83,7 +83,7 @@ component and package diagrams (the course scope here is the five diagram types)
 * **Model explorer** (left): all diagrams and elements, with a filter box. Click an element to jump
   to it. Right-click a diagram to rename / duplicate / delete.
 * Align / distribute (toolbar), smart alignment guides while moving (hold Alt to disable),
-  grid and snapping, copy / cut / paste / duplicate, undo / redo, zoom, pan, dark theme,
+  grid and snapping, copy / cut / paste / duplicate, undo / redo, zoom, pan, dark theme (the default; View > Switch light / dark theme),
   SVG export of the current diagram, Java and XMI export of the class diagrams.
 
 ### Keyboard and mouse
