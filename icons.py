@@ -355,6 +355,30 @@ def ic_flow(r, I): _link(r, I, dst="open")
 def ic_notelink(r, I): _link(r, I, dash=True)
 
 
+def ic_create(r, I): _link(r, I, dash=True, dst="open")
+
+
+def ic_destroy(r, I):
+    _link(r, I, dst="open")
+    r.line((18.5, 9), (22.5, 15), I["ink"], 1.2)
+    r.line((22.5, 9), (18.5, 15), I["ink"], 1.2)
+
+
+def ic_objectflow(r, I):
+    _link(r, I, dst="open")
+    r.rect(10, 9.5, 14, 13.5, I["ink"], fill=I["f_object"], w=1.1)
+
+
+def ic_exception(r, I):
+    ink = I["ink"]
+    r.line((2.5, 17), (8, 17), ink, 1.4)
+    r.line((8, 17), (12.5, 11), ink, 1.4)
+    r.line((12.5, 11), (9.5, 11), ink, 1.4)
+    r.line((9.5, 11), (14, 5.5), ink, 1.4)
+    _open(r, (21.5, 5.5), (14, 5.5), ink)
+    r.line((14, 5.5), (20, 5.5), ink, 1.4)
+
+
 def ic_include(r, I):
     _link(r, I, dash=True, dst="open")
     r.line((9, 7), (11, 5.5), I["muted"], 1.2)
@@ -377,6 +401,119 @@ def ic_transition(r, I):
     r.line((17, 8), (17, 7), ink, 1.4)
     _filled(r, (17, 4.5), (17, 12), ink)
     r.disc(3.2, 17, 2.2, ink)
+
+
+def ic_callactivity(r, I):
+    ink = I["ink"]
+    r.rrect(3, 5, 21, 19, 4, ink, fill=I["f_action"])
+    r.line((17, 11), (17, 17), ink, 1.2)
+    r.line((14.5, 13), (19.5, 13), ink, 1.2)
+    r.line((14.5, 13), (14.5, 17), ink, 1.2)
+    r.line((19.5, 13), (19.5, 17), ink, 1.2)
+
+
+def ic_acceptevent(r, I):
+    pts = [(3, 5), (21, 5), (21, 19), (3, 19), (8, 12)]
+    r.poly(pts, I["f_action"])
+    r.outline(pts, I["ink"])
+
+
+def ic_sendsignal(r, I):
+    pts = [(3, 5), (16, 5), (21, 12), (16, 19), (3, 19)]
+    r.poly(pts, I["f_action"])
+    r.outline(pts, I["ink"])
+
+
+def ic_timeevent(r, I):
+    ink = I["ink"]
+    pts = [(3, 5), (21, 5), (21, 19), (3, 19), (8, 12)]
+    r.poly(pts, I["f_action"])
+    r.outline(pts, ink)
+    for tri in ([(11, 8), (17, 8), (14, 12)], [(11, 16), (17, 16), (14, 12)]):
+        r.poly(tri, I["shape_bg"])
+        r.outline(tri, ink, 1.1)
+
+
+def ic_object(r, I):
+    r.rect(3.5, 6, 20.5, 18, I["ink"], fill=I["f_object"])
+
+
+def ic_pin(r, I):
+    r.rect(8, 8, 16, 16, I["ink"], fill=I["f_object"], w=1.6)
+
+
+def ic_partition(r, I):
+    ink = I["ink"]
+    r.rect(3.5, 3.5, 20.5, 20.5, ink, fill=I["f_partition"])
+    r.line((12, 3.5), (12, 20.5), ink, 1.2)
+    r.line((3.5, 8), (20.5, 8), ink, 1.2)
+
+
+def ic_region(r, I):
+    pts = [(7, 5), (17, 5), (20.5, 8.5), (20.5, 15.5), (17, 19), (7, 19), (3.5, 15.5), (3.5, 8.5)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        r.dline(a, b, I["ink"], 1.3)
+
+
+def ic_composite(r, I):
+    ink = I["ink"]
+    r.rrect(3, 3.5, 21, 20.5, 4.5, ink, fill=I["f_composite"])
+    r.line((3.5, 9), (20.5, 9), ink, 1.1)
+    r.rrect(7, 12, 17, 18, 2.5, ink, fill=I["f_state"], w=1.2)
+
+
+def ic_submachine(r, I):
+    ink = I["ink"]
+    r.rrect(3, 5, 21, 19, 4.5, ink, fill=I["f_state"])
+    r.ellipse(14, 15, 2.6, 2.1, ink, w=1.1)
+    r.ellipse(18, 15, 2.6, 2.1, ink, w=1.1)
+
+
+def ic_history(r, I):
+    ink = I["ink"]
+    r.ellipse(12, 12, 8, 8, ink, fill=I["shape_bg"])
+    r.line((9.6, 8.5), (9.6, 15.5), ink, 1.5)
+    r.line((14.4, 8.5), (14.4, 15.5), ink, 1.5)
+    r.line((9.6, 12), (14.4, 12), ink, 1.5)
+
+
+def ic_deephistory(r, I):
+    ink = I["ink"]
+    r.ellipse(12, 12, 8, 8, ink, fill=I["shape_bg"])
+    r.line((8.6, 8.5), (8.6, 15.5), ink, 1.4)
+    r.line((13, 8.5), (13, 15.5), ink, 1.4)
+    r.line((8.6, 12), (13, 12), ink, 1.4)
+    r.line((15.5, 9.5), (18.5, 12.5), ink, 1.1)
+    r.line((18.5, 9.5), (15.5, 12.5), ink, 1.1)
+
+
+def ic_entrypoint(r, I):
+    r.ellipse(12, 12, 5.5, 5.5, I["ink"], fill=I["shape_bg"], w=1.6)
+
+
+def ic_exitpoint(r, I):
+    ink = I["ink"]
+    r.ellipse(12, 12, 5.5, 5.5, ink, fill=I["shape_bg"], w=1.6)
+    r.line((9.5, 9.5), (14.5, 14.5), ink, 1.3)
+    r.line((14.5, 9.5), (9.5, 14.5), ink, 1.3)
+
+
+def ic_terminate(r, I):
+    r.line((6, 6), (18, 18), I["ink"], 2.2)
+    r.line((18, 6), (6, 18), I["ink"], 2.2)
+
+
+def ic_constraint(r, I):
+    ink = I["ink"]
+    pts = [(4.5, 3), (15, 3), (20, 8), (20, 21), (4.5, 21)]
+    r.poly(pts, I["f_note"])
+    r.outline(pts, ink, 1.3)
+    r.line((9.5, 9), (8.2, 10), ink, 1.2)
+    r.line((8.2, 10), (8.2, 13.5), ink, 1.2)
+    r.line((8.2, 13.5), (7.2, 14.5), ink, 1.2)
+    r.line((7.2, 14.5), (8.2, 15.5), ink, 1.2)
+    r.line((8.2, 15.5), (8.2, 18.5), ink, 1.2)
+    r.line((8.2, 18.5), (9.5, 19.5), ink, 1.2)
 
 
 # --------------------------------------------------------- toolbar icons

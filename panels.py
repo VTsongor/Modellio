@@ -6,10 +6,11 @@ from tkinter import ttk
 import icons
 import theme
 from model import (CLASS_LIKE, COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES,
-                   LINK_KINDS, PRIMITIVES, SHAPE_KINDS)
+                   LINK_KINDS, NOTE_KINDS, PRIMITIVES, SHAPE_KINDS, shape_groups)
 from widgets import IconButton, ScrollFrame, Tooltip
 
-HIDDEN_IN_TREE = ("initial", "final", "flowfinal", "decision", "fork", "activation")
+HIDDEN_IN_TREE = ("initial", "final", "flowfinal", "decision", "fork", "activation",
+                  "terminate", "history", "deephistory")
 
 
 def panel_header(parent, text, icon=None):
@@ -88,7 +89,7 @@ class Explorer(tk.Frame):
             for s in d.shapes:
                 if s.kind in HIDDEN_IN_TREE:
                     continue
-                label = s.name if s.kind != "note" else s.doc.split("\n")[0][:28]
+                label = s.name if s.kind not in NOTE_KINDS else s.doc.split("\n")[0][:28]
                 if s.kind == "lifeline":
                     label = s.display_name()
                 if ok(label) or ok(d.name):
@@ -221,10 +222,11 @@ class Palette(tk.Frame):
         self._imgs = []
         host = self.scroll.inner
         self._row(host, "select", "Select", "Select and move elements (Esc)")
-        groups = [("Elements", [("s:" + k, SHAPE_KINDS[k]["title"]) for k in info["shapes"]]),
-                  (info["link_group"], [("l:" + k, LINK_KINDS[k]["title"]) for k in info["links"]]),
-                  ("Common", [("s:" + k, SHAPE_KINDS[k]["title"]) for k in COMMON_SHAPES] +
-                   [("l:" + k, LINK_KINDS[k]["title"]) for k in COMMON_LINKS])]
+        groups = [(title, [("s:" + k, SHAPE_KINDS[k]["title"]) for k in kinds])
+                  for title, kinds in shape_groups(dtype)]
+        groups += [(info["link_group"], [("l:" + k, LINK_KINDS[k]["title"]) for k in info["links"]]),
+                   ("Common", [("s:" + k, SHAPE_KINDS[k]["title"]) for k in COMMON_SHAPES] +
+                    [("l:" + k, LINK_KINDS[k]["title"]) for k in COMMON_LINKS])]
         for title, rows in groups:
             key = "pal:" + title
             opened = self.app.section_state.get(key, True)

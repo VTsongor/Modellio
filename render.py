@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 
 import model
 import theme
-from model import (CLASS_LIKE, LINK_KINDS, SHAPE_KINDS, class_layout,
+from model import (CLASS_LIKE, LINK_KINDS, NOTE_KINDS, SHAPE_KINDS, class_layout,
                    link_heads, link_text, state_lines)
 
 NORMAL = 13
@@ -57,22 +57,25 @@ class TkPainter:
         self.c.create_polygon(*self._xy(pts), fill=fill, outline=outline,
                               width=self._w(width), tags=self.tag)
 
-    def rrect(self, x1, y1, x2, y2, r, fill="", outline="", width=1.0):
+    def rrect(self, x1, y1, x2, y2, r, fill="", outline="", width=1.0, dash=False):
         pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1,
                x2, y1 + r, x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2,
                x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2,
                x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1]
         z = self.z
         self.c.create_polygon([v * z for v in pts], smooth=True, fill=fill,
-                              outline=outline, width=self._w(width), tags=self.tag)
+                              outline=outline, width=self._w(width), dash=self._dash(dash),
+                              tags=self.tag)
 
     def text(self, x, y, s, size=NORMAL, style="", color="#000", anchor="center",
-             width=None, justify="center"):
+             width=None, justify="center", angle=0):
         if size * self.z < 4:        # smaller than a few pixels: nothing to see anyway
             return
         kw = {}
         if width:
             kw["width"] = width * self.z
+        if angle:
+            kw["angle"] = angle
         self.c.create_text(x * self.z, y * self.z, text=s, font=theme.font(size * self.z, style, raw=True),
                            fill=color, anchor=anchor, justify=justify,
                            tags=self.tag, **kw)
@@ -115,12 +118,12 @@ class SvgPainter:
         self.items.append('<polygon points="%s" %s/>' % (
             self._pts(pts), self._paint(fill, outline, width)))
 
-    def rrect(self, x1, y1, x2, y2, r, fill="", outline="", width=1.0):
+    def rrect(self, x1, y1, x2, y2, r, fill="", outline="", width=1.0, dash=False):
         self.items.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.1f" %s/>' % (
-            x1, y1, x2 - x1, y2 - y1, r, self._paint(fill, outline, width)))
+            x1, y1, x2 - x1, y2 - y1, r, self._paint(fill, outline, width, dash)))
 
     def text(self, x, y, s, size=NORMAL, style="", color="#000", anchor="center",
-             width=None, justify="center"):
+             width=None, justify="center", angle=0):
         lines = []
         for part in s.split("\n"):
             if width:
@@ -155,6 +158,8 @@ class SvgPainter:
         if "underline" in style:
             attrs += 'text-decoration="underline" '
         base = "hanging" if top else ("text-after-edge" if ay == "s" else "central")
+        if angle:
+            attrs += 'transform="rotate(%d %.1f %.1f)" ' % (-angle, x, y)
         for i, ln in enumerate(lines):
             self.items.append('<text x="%.1f" y="%.1f" %s dominant-baseline="%s">%s</text>' % (
                 x, y0 + i * lh, attrs, base, escape(ln)))
@@ -163,7 +168,7 @@ class SvgPainter:
 # ----------------------------------------------------------------- shapes
 def draw_diagram(p, d, C, selected_links=()):
     for s in d.ordered_shapes():
-        draw_shape(p, s, C)
+        draw_shape(p, s, C, d)
     for l in d.links:
         draw_link(p, d, l, C, l.id in selected_links)
 
@@ -172,7 +177,7 @@ def _shadow_rect(p, x, y, w, h, C):
     p.rect(x + 3, y + 3, x + w + 3, y + h + 3, fill=C["shadow"])
 
 
-def draw_shape(p, s, C):
+def draw_shape(p, s, C, d=None):
     k = s.kind
     x, y, w, h = s.x, s.y, s.w, s.h
     cx, cy = x + w / 2, y + h / 2
@@ -207,14 +212,28 @@ def draw_shape(p, s, C):
         for pts in ([(cx, y + 24), (cx, y + 54)], [(cx - 20, y + 34), (cx + 20, y + 34)],
                     [(cx, y + 54), (cx - 16, y + 76)], [(cx, y + 54), (cx + 16, y + 76)]):
             p.line(pts, line, 1.6)
+        if s.stereo.strip():
+            p.text(cx, y + h - 27, "«%s»" % s.stereo.strip(), size=SMALL, style="italic", color=ink)
         p.text(cx, y + h - 11, s.name, color=ink)
 
     elif k == "usecase":
         fill = s.fill or C["f_usecase"]
+        tc = theme.text_on(s.fill, ink) if s.fill else ink
         p.oval(x + 3, y + 3, x + w + 3, y + h + 3, fill=C["shadow"])
         p.oval(x, y, x + w, y + h, fill=fill, outline=line, width=1.3)
-        p.text(cx, cy, s.name, color=theme.text_on(s.fill, ink) if s.fill else ink,
-               width=w - 28)
+        if s.ext_points:                     # name, a chord, then the extension points
+            lh = _lh()
+            total = lh * (len(s.ext_points) + 2) + 6
+            top = cy - total / 2
+            p.text(cx, top + lh / 2, s.name, style="bold", color=tc)
+            ys = top + lh + 3
+            half = w / 2 * math.sqrt(max(0.0, 1 - ((ys - cy) / (h / 2)) ** 2))
+            p.line([(cx - half, ys), (cx + half, ys)], line, 1)
+            p.text(cx, ys + lh / 2 + 2, "extension points", size=SMALL, style="italic", color=tc)
+            for i, e in enumerate(s.ext_points):
+                p.text(cx, ys + lh * (i + 1.5) + 2, e["name"], size=SMALL, color=tc)
+        else:
+            p.text(cx, cy, s.name, color=tc, width=w - 28)
 
     elif k == "boundary":
         p.rect(x, y, x + w, y + h, fill=s.fill or C["f_boundary"], outline=line, width=1.3)
@@ -227,7 +246,11 @@ def draw_shape(p, s, C):
         p.rect(x, y, x + w, y + head, fill=fill, outline=line, width=1.3)
         p.text(cx, y + head / 2, s.display_name(), style="bold",
                color=theme.text_on(s.fill, ink) if s.fill else ink)
-        p.line([(cx, y + head), (cx, y + h)], line, 1.1, dash=True)
+        end = d.destroy_y(s) if d is not None else None
+        p.line([(cx, y + head), (cx, end if end is not None else y + h)], line, 1.1, dash=True)
+        if end is not None:                  # destruction occurrence
+            p.line([(cx - 9, end - 9), (cx + 9, end + 9)], line, 2.2)
+            p.line([(cx - 9, end + 9), (cx + 9, end - 9)], line, 2.2)
 
     elif k == "activation":
         p.rect(x, y, x + w, y + h, fill=s.fill or C["f_activation"], outline=line, width=1.3)
@@ -238,14 +261,14 @@ def draw_shape(p, s, C):
         p.poly([(x, y), (x + tag, y), (x + tag, y + 12), (x + tag - 9, y + 21), (x, y + 21)],
                fill=s.fill or C["f_fragment"], outline=line, width=1.2)
         p.text(x + tag / 2 - 3, y + 10, s.name, style="bold", size=12, color=C["text"] if not s.fill else theme.text_on(s.fill, ink))
-        n = max(1, len(s.operands))
+        splits = model.operand_splits(s)
         for i, op in enumerate(s.operands):
             g = op.get("guard", "")
             if i == 0:
                 if g:
                     p.text(x + tag + 8, y + 10, "[%s]" % g, anchor="w", color=ink)
             else:
-                yy = y + h * i / n
+                yy = y + splits[i - 1]
                 p.line([(x, yy), (x + w, yy)], line, 1.1, dash=True)
                 if g:
                     p.text(x + 8, yy + 12, "[%s]" % g, anchor="w", color=ink)
@@ -291,7 +314,115 @@ def draw_shape(p, s, C):
         else:
             p.text(cx, cy, s.name, style="bold", color=tc, width=w - 18)
 
-    elif k == "note":
+    elif k == "callactivity":
+        fill = s.fill or C["f_action"]
+        tc = theme.text_on(s.fill, ink) if s.fill else ink
+        p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, 14, fill=C["shadow"])
+        p.rrect(x, y, x + w, y + h, 14, fill=fill, outline=line, width=1.3)
+        p.text(cx, cy - 2, s.name, color=tc, width=w - 40)
+        rx, ry = x + w - 17, y + h - 17                       # the "rake" symbol
+        p.line([(rx, ry), (rx, ry + 10)], line, 1.3)
+        p.line([(rx - 5, ry + 4), (rx + 5, ry + 4)], line, 1.3)
+        p.line([(rx - 5, ry + 4), (rx - 5, ry + 10)], line, 1.3)
+        p.line([(rx + 5, ry + 4), (rx + 5, ry + 10)], line, 1.3)
+
+    elif k in ("acceptevent", "timeevent", "sendsignal"):
+        fill = s.fill or theme.fill_of(k)
+        tc = theme.text_on(s.fill, ink) if s.fill else ink
+        n = min(16, w / 4)
+        if k == "sendsignal":
+            pts = [(x, y), (x + w - n, y), (x + w, cy), (x + w - n, y + h), (x, y + h)]
+        else:                                # accept: notch on the left side
+            pts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x + n, cy)]
+        p.poly([(a + 3, b + 3) for a, b in pts], fill=C["shadow"])
+        p.poly(pts, fill=fill, outline=line, width=1.3)
+        if k == "timeevent":                 # hourglass
+            hx = x + n + 14
+            for tri in ([(hx - 7, cy - 9), (hx + 7, cy - 9), (hx, cy)],
+                        [(hx - 7, cy + 9), (hx + 7, cy + 9), (hx, cy)]):
+                p.poly(tri, fill=C["shape_bg"], outline=line, width=1.2)
+            p.text(cx + 14, cy, s.name, color=tc, width=w - n - 44)
+        else:
+            shift = n / 2 if k == "acceptevent" else -n / 4
+            p.text(cx + shift, cy, s.name, color=tc, width=w - n - 14)
+
+    elif k == "object":
+        fill = s.fill or C["f_object"]
+        p.rect(x + 3, y + 3, x + w + 3, y + h + 3, fill=C["shadow"])
+        p.rect(x, y, x + w, y + h, fill=fill, outline=line, width=1.3)
+        p.text(cx, cy, s.display_name(), color=theme.text_on(s.fill, ink) if s.fill else ink,
+               width=w - 12)
+
+    elif k in ("pin", "entrypoint", "exitpoint"):
+        side = _border_label_side(s, d)
+        if k == "pin":
+            p.rect(x, y, x + w, y + h, fill=s.fill or C["f_object"], outline=line, width=1.3)
+        else:
+            p.oval(x, y, x + w, y + h, fill=s.fill or C["shape_bg"], outline=line, width=1.5)
+            if k == "exitpoint":
+                m = w * 0.25
+                p.line([(x + m, y + m), (x + w - m, y + h - m)], line, 1.4)
+                p.line([(x + w - m, y + m), (x + m, y + h - m)], line, 1.4)
+        if s.name:
+            if side == "right":
+                p.text(x + w + 5, cy, s.name, size=SMALL, color=ink, anchor="w")
+            else:
+                p.text(x - 5, cy, s.name, size=SMALL, color=ink, anchor="e")
+
+    elif k == "partition":
+        body = s.fill or C["f_partition"]
+        head = theme.shade(body, 0.93) if body.startswith("#") else body
+        side, size = s.title_band()
+        p.rect(x, y, x + w, y + h, fill=body, outline=line, width=1.3)
+        if side == "left":
+            p.rect(x, y, x + size, y + h, fill=head, outline=line, width=1.3)
+            p.text(x + size / 2, cy, s.name, style="bold", color=ink, angle=90)
+        else:
+            p.rect(x, y, x + w, y + size, fill=head, outline=line, width=1.3)
+            p.text(cx, y + size / 2, s.name, style="bold", color=ink)
+
+    elif k == "region":
+        p.rrect(x, y, x + w, y + h, 16, fill="", outline=line, width=1.3, dash=True)
+        if s.name:
+            p.text(x + 12, y + 11, s.name, size=SMALL, style="italic", color=ink, anchor="w")
+
+    elif k == "composite":
+        fill = s.fill or C["f_composite"]
+        tc = theme.text_on(s.fill, ink) if s.fill else ink
+        lines = state_lines(s)
+        head = s.title_band()[1]
+        p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, 16, fill=C["shadow"])
+        p.rrect(x, y, x + w, y + h, 16, fill=fill, outline=line, width=1.3)
+        p.text(cx, y + 17, s.name, style="bold", color=tc)
+        for i, t in enumerate(lines):
+            p.text(cx, y + 36 + i * _lh(), t, size=SMALL, color=tc)
+        p.line([(x + 1, y + head), (x + w - 1, y + head)], line, 1)
+        n = max(1, s.regions)
+        for i in range(1, n):                # orthogonal regions
+            yy = y + head + (h - head) * i / n
+            p.line([(x + 1, yy), (x + w - 1, yy)], line, 1.1, dash=True)
+
+    elif k == "submachine":
+        fill = s.fill or C["f_state"]
+        tc = theme.text_on(s.fill, ink) if s.fill else ink
+        p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, 14, fill=C["shadow"])
+        p.rrect(x, y, x + w, y + h, 14, fill=fill, outline=line, width=1.3)
+        p.text(cx, cy - 4, s.display_name(), style="bold", color=tc, width=w - 24)
+        ix, iy = x + w - 34, y + h - 19                       # linked circles: "refers to"
+        p.oval(ix, iy, ix + 11, iy + 9, outline=line, width=1.2)
+        p.oval(ix + 8, iy, ix + 19, iy + 9, outline=line, width=1.2)
+        p.line([(ix + 5, iy + 4.5), (ix + 14, iy + 4.5)], line, 1.2)
+
+    elif k in ("history", "deephistory"):
+        p.oval(x, y, x + w, y + h, fill=s.fill or C["shape_bg"], outline=line, width=1.5)
+        p.text(cx, cy, "H*" if k == "deephistory" else "H", size=12, style="bold", color=ink)
+
+    elif k == "terminate":
+        m = w * 0.1
+        p.line([(x + m, y + m), (x + w - m, y + h - m)], line, 2.4)
+        p.line([(x + w - m, y + m), (x + m, y + h - m)], line, 2.4)
+
+    elif k in NOTE_KINDS:
         fill = s.fill or C["f_note"]
         fold = 14
         p.poly([(x + 3, y + 3), (x + w + 3, y + 3), (x + w + 3, y + h + 3), (x + 3, y + h + 3)],
@@ -300,13 +431,31 @@ def draw_shape(p, s, C):
                fill=fill, outline=line, width=1.2)
         p.poly([(x + w - fold, y), (x + w - fold, y + fold), (x + w, y + fold)],
                fill=theme.shade(fill, 0.9) if fill.startswith("#") else fill, outline=line, width=1)
-        p.text(x + 9, y + 9, s.doc, color=theme.text_on(s.fill, ink) if s.fill else ink,
+        text = ("{%s}" % s.doc) if k == "constraint" else s.doc
+        p.text(x + 9, y + 9, text, color=theme.text_on(s.fill, ink) if s.fill else ink,
                anchor="nw", width=w - 22, justify="left")
 
 
 def _lh():
     import model
     return model.LINE_H
+
+
+def _border_label_side(s, d):
+    """'left' or 'right': the side of a pin / entry point whose label stays off the
+    shape it sits on."""
+    if d is None:
+        return "right"
+    best = None
+    for o in d.shapes:
+        if o is s or o.kind in model.BORDER_KINDS:
+            continue
+        if o.x - 8 <= s.cx <= o.x + o.w + 8 and o.y - 8 <= s.cy <= o.y + o.h + 8:
+            if best is None or o.w * o.h < best.w * best.h:
+                best = o
+    if best is None:
+        return "right"
+    return "left" if s.cx < best.cx else "right"
 
 
 # ------------------------------------------------------------------ links
@@ -344,23 +493,72 @@ def label_anchor(pts):
     return ((pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2)
 
 
+def _qualifier_box(p, a, b, text, C, color):
+    """Draw a qualifier box at the end 'a' of the line a->b (next to the class) and
+    return the point where the line itself starts now."""
+    bw, bh = max(34, model.MEASURE(text) + 14), 20
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if abs(dx) >= abs(dy):
+        sx = 1 if dx >= 0 else -1
+        x1, x2 = sorted((a[0], a[0] + sx * bw))
+        y1, y2 = a[1] - bh / 2, a[1] + bh / 2
+        far = (a[0] + sx * bw, a[1])
+    else:
+        sy = 1 if dy >= 0 else -1
+        x1, x2 = a[0] - bw / 2, a[0] + bw / 2
+        y1, y2 = sorted((a[1], a[1] + sy * bh))
+        far = (a[0], a[1] + sy * bh)
+    p.rect(x1, y1, x2, y2, fill=C["shape_bg"], outline=color, width=1.2)
+    p.text((x1 + x2) / 2, (y1 + y2) / 2, text, size=SMALL, color=C["text"])
+    return far
+
+
+def _bolt(pts):
+    """The polyline with a lightning-bolt zigzag in the middle of its middle segment."""
+    i = (len(pts) - 1) // 2
+    a, b = pts[i], pts[i + 1]
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = math.hypot(dx, dy)
+    if n < 36:
+        return pts
+    ux, uy = dx / n, dy / n
+    vx, vy = -uy, ux
+    mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    zig = [(mx - ux * 11, my - uy * 11),
+           (mx - ux * 2 + vx * 8, my - uy * 2 + vy * 8),
+           (mx + ux * 2 - vx * 8, my + uy * 2 - vy * 8),
+           (mx + ux * 11, my + uy * 11)]
+    return pts[:i + 1] + zig + pts[i + 1:]
+
+
+def _role_text(vis, role):
+    return ("%s %s" % (vis, role)) if (role and vis) else role
+
+
 def draw_link(p, d, link, C, selected=False):
-    pts = d.link_points(link)
+    pts = list(d.link_points(link))
     info = LINK_KINDS[link.kind]
     base = link.line or C["line"]
     color = C["accent"] if selected else base
-    p.line(pts, color, 2.2 if selected else 1.3, dash=info["dash"])
+    label_pts = list(pts)
+    # qualifier boxes sit between the class and the line
+    if link.src_qual:
+        pts[0] = _qualifier_box(p, pts[0], pts[1], link.src_qual, C, color)
+    if link.dst_qual:
+        pts[-1] = _qualifier_box(p, pts[-1], pts[-2], link.dst_qual, C, color)
+    drawn = _bolt(pts) if link.kind == "exception" else pts
+    p.line(drawn, color, 2.2 if selected else 1.3, dash=info["dash"])
     src_head, dst_head = link_heads(link)
     _head(p, dst_head, pts[-1], pts[-2], color, C)
     _head(p, src_head, pts[0], pts[1], color, C)
     text = link_text(link)
     if text:
-        x, y, anc = label_spot(pts, d.link_side(link))
+        x, y, anc = label_spot(label_pts, d.link_side(link))
         p.text(x, y, text, color=C["accent"] if selected else C["text"], anchor=anc)
     for txt, a, b, side in ((link.src_label, pts[0], pts[1], 1),
                             (link.dst_label, pts[-1], pts[-2], 1),
-                            (link.src_role, pts[0], pts[1], -1),
-                            (link.dst_role, pts[-1], pts[-2], -1)):
+                            (_role_text(link.src_vis, link.src_role), pts[0], pts[1], -1),
+                            (_role_text(link.dst_vis, link.dst_role), pts[-1], pts[-2], -1)):
         if txt:
             x, y, anc = end_label_spot(a, b, side)
             p.text(x, y, txt, size=SMALL, color=C["text"] if side > 0 else C["muted"], anchor=anc)
@@ -418,6 +616,12 @@ def draw_overlay(canvas, z, diagram, selection, C, extra=None):
         for name, (hx, hy) in selection[0].handles().items():
             c.create_rectangle(px(hx) - k4, px(hy) - k4, px(hx) + k4, px(hy) + k4,
                                fill=C["panel"], outline=acc, width=1.5, tags="ov")
+    if len(selection) == 1 and isinstance(selection[0], Shape) and selection[0].kind == "fragment":
+        fr = selection[0]
+        for off in model.operand_splits(fr):       # handles to drag the operand dividers
+            hx, hy = fr.x + fr.w - 14, fr.y + off
+            c.create_rectangle(px(hx) - k4, px(hy) - k4, px(hx) + k4, px(hy) + k4,
+                               fill=acc, outline=C["panel"], tags="ov")
     if len(selection) == 1 and not isinstance(selection[0], Shape):
         l = selection[0]
         if diagram.dtype != "sequence" and l.src != l.dst:

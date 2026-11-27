@@ -1,17 +1,18 @@
 # UML Studio
 
 A desktop UML editor written in **Python 3 + tkinter** (no third-party packages).
-It covers the five diagram types of the course:
+It covers the five diagram types of the course, with the notation taught in lectures EA02-EA05:
 
 | Diagram | Elements | Links |
 |---|---|---|
-| Class | class, interface, enumeration, data type | association, aggregation, composition, generalization, realization, dependency |
-| Use case | actor, use case, system boundary | association, include, extend, generalization |
-| Sequence | lifeline, activation bar, combined fragment (alt/opt/loop/...) | synchronous, asynchronous, return message |
-| Activity | initial, action, decision/merge, fork/join, final, flow final | control flow (with guards) |
-| State machine | initial, state (entry/do/exit), decision, fork/join, final | transition (event [guard] / action) |
+| Class | class (abstract, static members, stereotype), interface, enumeration, data type | association (roles, multiplicity, navigability, role visibility, qualifier, self-loop), aggregation, composition, generalization, realization, dependency (stereotype `use` / `create` / `destroy` / own) |
+| Use case | actor (primary / secondary, stereotype), use case (with extension points), system boundary | association, include, extend (extension point + condition), generalization |
+| Sequence | lifeline (`name : Type`), execution specification, combined fragment alt / opt / loop / par / ... (draggable operand dividers) | synchronous, asynchronous, return, self message, **create** (to the lifeline head), **destroy** (ends in an X) |
+| Activity | initial, action, **call activity**, **accept event**, **time event**, **send signal**, decision/merge, fork/join, **object node**, **pin**, final, flow final, **partition (swimlane)**, **interruptible region** | control flow (guard), **object flow**, **exception flow** (zigzag) |
+| State machine | initial, state (entry / do / exit, internal activities), **composite state with regions**, **submachine state**, decision, fork/join, **history H / H\***, **entry / exit points**, final, **terminate** | transition (event [guard] / action) |
 
-Notes can be added to every diagram and attached to any element.
+Every diagram also has **notes** and **constraints** (`{OCL text}`), which can be attached to any element.
+
 
 ## Running it
 
@@ -29,6 +30,10 @@ python3 main.py                  # or: ./run.sh
 ```
 
 Open `examples/webshop.json` (File > Open) to see one finished diagram of every type.
+Open `examples/lecture_examples.json` to see the diagrams of the lectures EA02-EA05 redrawn in the
+program (bank class diagram, flight use case, phone-service sequence, ticket-purchase and
+parcel-pickup activities, adventure-game state machine) - together they use every element and
+link kind above.
 
 **Sharp display / display scaling.** The diagram canvas is vector drawing (not pictures), so
 text and shapes stay sharp at every zoom level. On Windows the program declares itself
@@ -36,6 +41,27 @@ DPI-aware, so 125 % / 150 % display scaling no longer bitmap-stretches the windo
 cause of blurry text); the whole interface is scaled to match instead. If the size is wrong,
 force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python main.py`
 (Linux: `UML_SCALE=1.5 python3 main.py`).
+
+## What the lectures describe, and where it is in the program
+
+| Lecture topic | In UML Studio |
+|---|---|
+| Class: `[vis] name : type [mult] = default`, static (underlined), abstract (italic), `+ - # ~` | attribute / operation lists and the quick-add line; visibility, static, abstract, read-only checkboxes |
+| Generate getter / setter | *Add getter and setter* button under the attribute list |
+| Multiplicity `1`, `0..1`, `*`, `1..*`, `m..n` | editable drop-downs on both link ends |
+| Association roles, role visibility, navigability, qualifier, self-association | Properties > *Ends* (role, `+ - # ~`, arrow, qualifier box on the end) |
+| Dependency stereotypes `use`, `create`, `destroy` | *Stereotype* drop-down on a dependency |
+| Sequence: create / destroy message, execution specification, combined fragments with guards | *Create* / *Destroy* links, activation bar, fragment with operands; drag the dotted divider to resize operands |
+| Activity: call activity, accept event, time event, send signal, object nodes, pins, partitions, interruptible region, exception | palette groups *Nodes*, *Events and signals*, *Objects*, *Partitions and regions* |
+| State machine: composite states with 1-4 regions, submachine, history, entry / exit points, terminate | palette groups *States*, *Pseudo-states*, *Entry and exit points*; set *Regions* (1-4) in Properties; points snap onto the border and move with their state |
+| Use case: primary / secondary actors, extension points, include / extend | actor *Stereotype* (primary / secondary) and use case *Extension points* in Properties |
+| Constraints (OCL) | *Constraint* element |
+| Modelio code generation (Java) | File > Export Java code - one `.java` skeleton per class / interface / enum: attributes, `List` for `0..*`, fields from association roles, `extends` / `implements`, stubs for inherited abstract operations |
+| Modelio model exchange (XMI) | File > Export XMI model - UML 2.5 XMI of the class model (classes, interfaces, enums, attributes, operations, associations with ends, generalizations, realizations, dependencies) |
+
+Not part of the program because they are theory rather than editor functions: UML profiles,
+the MOF / meta-model levels, scenario text generation (the slides say it is not part of UML),
+component and package diagrams (the course scope here is the five diagram types).
 
 ## Using it
 
@@ -59,7 +85,7 @@ force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python m
   to it. Right-click a diagram to rename / duplicate / delete.
 * Align / distribute (toolbar), smart alignment guides while moving (hold Alt to disable),
   grid and snapping, copy / cut / paste / duplicate, undo / redo, zoom, pan, dark theme,
-  SVG export of the current diagram.
+  SVG export of the current diagram, Java and XMI export of the class diagrams.
 
 ### Keyboard and mouse
 
@@ -92,6 +118,7 @@ canvas_view.py  the editing surface: mouse / keyboard handling, selection, snapp
 panels.py       model explorer, palette, tab bar
 props.py        properties panel and the list editors for attributes / operations / ...
 widgets.py      small reusable widgets: icon button, tooltip, scroll frame, list editor
+codegen.py      Java skeleton and XMI export of the class diagrams (no tkinter)
 icons.py        all icons, drawn in code (anti-aliased), so there are no image files
 theme.py        light and dark colour sets, fonts, ttk styling
 ```

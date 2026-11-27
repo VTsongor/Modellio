@@ -200,7 +200,8 @@ class ListEditor(tk.Frame):
     spec = {"display": fn(item) -> str, "new": fn(items) -> item,
             "fields": [ {key, label, type, ...} ], "parse": fn(text) -> item,
             "hint": str}
-    field types: entry, combo (options=[(value, label)]), type, check, list
+    field types: entry, combo (options=[(value, label)]), editable (values=[...]),
+    type, check, list
     """
 
     def __init__(self, parent, app, items, spec, height=5, tag="li"):
@@ -345,6 +346,10 @@ class ListEditor(tk.Frame):
                     w.bind("<<ComboboxSelected>>",
                            lambda e, v=var, k=key, i=item, o=opts: self._set(
                                i, k, {l: val for val, l in o}.get(v.get(), "")))
+                elif t == "editable":      # free text with a drop-down of suggestions
+                    var.set(item.get(key, ""))
+                    w = ttk.Combobox(self.form, textvariable=var, width=12, values=f["values"])
+                    var.trace_add("write", lambda *a, v=var, k=key, i=item: self._set(i, k, v.get()))
                 elif t == "type":
                     var.set(item.get(key, ""))
                     w = ttk.Combobox(self.form, textvariable=var, width=12,

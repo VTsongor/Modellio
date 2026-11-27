@@ -5,13 +5,17 @@ from tkinter import colorchooser, ttk
 import icons
 import model
 import theme
-from model import (CLASS_LIKE, END_KINDS, FRAGMENT_OPERATORS, LINK_KINDS, SHAPE_KINDS,
+from model import (CLASS_LIKE, END_KINDS, FRAGMENT_OPERATORS, LINK_KINDS, NOTE_KINDS, SHAPE_KINDS,
                    VISIBILITY, Link, Shape, attr_text, new_attr, new_literal, new_op,
                    new_operand, new_param, op_text, param_text, parse_attr, parse_op)
 from panels import panel_header
 from widgets import ListEditor, ScrollFrame, Section
 
 VIS_OPTIONS = [(v, "%s  %s" % (v, name)) for v, name in VISIBILITY]
+MULTIPLICITIES = ["1", "0..1", "*", "0..*", "1..*", "2", "0..5", "n..m"]
+LINK_STEREOTYPES = ["", "use", "create", "destroy", "instantiate", "import", "access",
+                    "call", "derive", "refine", "trace"]
+ACTOR_STEREOTYPES = ["", "primary", "secondary"]
 
 PARAM_SPEC = {
     "display": param_text,
@@ -28,7 +32,8 @@ ATTR_SPEC = {
     "fields": [{"key": "vis", "label": "Visibility", "type": "combo", "options": VIS_OPTIONS},
                {"key": "name", "label": "Name", "type": "entry"},
                {"key": "type", "label": "Type", "type": "type"},
-               {"key": "mult", "label": "Multiplicity", "type": "entry"},
+               {"key": "mult", "label": "Multiplicity", "type": "editable",
+                "values": ["0..1", "1", "0..*", "*", "1..*", "2..5"]},
                {"key": "default", "label": "Default", "type": "entry"},
                {"key": "static", "label": "Static", "type": "check"},
                {"key": "readonly", "label": "Read-only", "type": "check"}],
@@ -50,6 +55,13 @@ LITERAL_SPEC = {
     "new": lambda items: new_literal(len(items) + 1),
     "parse": lambda t: {"name": t.strip()} if t.strip() else None,
     "hint": "Type a literal name and press Enter.",
+    "fields": [{"key": "name", "label": "Name", "type": "entry"}],
+}
+EXTPT_SPEC = {
+    "display": lambda e: e["name"],
+    "new": lambda items: {"name": "point%d" % (len(items) + 1)},
+    "parse": lambda t: {"name": t.strip()} if t.strip() else None,
+    "hint": "Type the name of an extension point and press Enter.",
     "fields": [{"key": "name", "label": "Name", "type": "entry"}],
 }
 OPERAND_SPEC = {
@@ -276,22 +288,37 @@ class PropertiesPanel(tk.Frame):
             f.check("Show operations", s.show_ops, self._setter(s, "show_ops"))
         if k == "datatype":
             f.check("Show attributes", s.show_attrs, self._setter(s, "show_attrs"))
-        if k == "lifeline":
+        if k == "actor":
+            f.combo("Stereotype", s.stereo, ACTOR_STEREOTYPES, self._setter(s, "stereo"),
+                    editable=True)
+        if k in ("lifeline", "object"):
             f.combo("Type", s.typ, lambda: [""] + [n for n in app.project.type_names()
                                                    if n not in model.PRIMITIVES],
                     self._setter(s, "typ"), editable=True)
+        if k == "submachine":
+            f.combo("Refers to", s.typ, lambda: [""] + app.composite_names(),
+                    self._setter(s, "typ"), editable=True)
+        if k == "composite":
+            f.combo("Regions", str(s.regions), ["1", "2", "3", "4"],
+                    lambda v: app.set_regions(s, v))
         if k == "fork":
             horizontal = s.w >= s.h
             f.combo("Orientation", "Horizontal" if horizontal else "Vertical",
                     ["Horizontal", "Vertical"], lambda v: app.set_orientation(s, v))
-        if k == "note":
-            f.text("Text", s.doc, self._setter(s, "doc"), height=5)
-        elif k not in ("initial", "final", "flowfinal", "decision", "fork", "activation"):
+        if k in NOTE_KINDS:
+            f.text("Constraint (OCL)" if k == "constraint" else "Text", s.doc,
+                   self._setter(s, "doc"), height=5)
+        elif k not in ("initial", "final", "flowfinal", "decision", "fork", "activation",
+                       "terminate", "history", "deephistory", "pin", "entrypoint",
+                       "exitpoint"):
             f.text("Documentation", s.doc, self._setter(s, "doc"), height=3)
 
         if k in ("class", "datatype"):
             body = self._section("Attributes")
-            ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr").pack(fill="x")
+            ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr")
+            ed.pack(fill="x")
+            ttk.Button(body, text="Add getter and setter", style="Mini.TButton",
+                       command=lambda: app.add_accessors(s, ed.sel)).pack(anchor="w", pady=(6, 0))
         if k in ("class", "interface", "datatype"):
             body = self._section("Operations")
             ListEditor(body, app, s.ops, OP_SPEC, tag="op").pack(fill="x")
@@ -301,7 +328,10 @@ class PropertiesPanel(tk.Frame):
         if k == "fragment":
             body = self._section("Operands")
             ListEditor(body, app, s.operands, OPERAND_SPEC, height=3, tag="opd").pack(fill="x")
-        if k == "state":
+        if k == "usecase":
+            body = self._section("Extension points")
+            ListEditor(body, app, s.ext_points, EXTPT_SPEC, height=3, tag="ext").pack(fill="x")
+        if k in ("state", "composite"):
             body = self._section("Internal activities")
             f = Form(body, app)
             f.entry("Entry /", s.entry, self._setter(s, "entry"))
@@ -310,9 +340,7 @@ class PropertiesPanel(tk.Frame):
 
         body = self._section("Appearance")
         f = Form(body, app)
-        if k not in ("initial", "final", "flowfinal", "fork") or True:
-            f.color("Fill color", s.fill, theme.C.get("f_" + k, theme.C["shape_bg"]),
-                    self._setter(s, "fill"))
+        f.color("Fill color", s.fill, theme.fill_of(k), self._setter(s, "fill"))
         f.color("Line color", s.line, theme.C["line"], self._setter(s, "line"))
         body = self._section("Geometry")
         self._geometry(body, s)
@@ -358,17 +386,28 @@ class PropertiesPanel(tk.Frame):
             f.entry("Name", l.label, self._setter(l, "label"))
             f.entry("Arguments", l.args, self._setter(l, "args"))
             f.entry("Guard", l.guard, self._setter(l, "guard"))
+        elif k in ("create", "destroy"):
+            f.entry("Name", l.label, self._setter(l, "label"))
+            f.entry("Arguments", l.args, self._setter(l, "args"))
         elif k == "return":
             f.entry("Returns", l.label, self._setter(l, "label"))
-        elif k == "flow":
+        elif k in ("flow", "objectflow"):
             f.entry("Name", l.label, self._setter(l, "label"))
             f.entry("Guard", l.guard, self._setter(l, "guard"))
+        elif k == "exception":
+            f.entry("Exception", l.label, self._setter(l, "label"))
         elif k == "extend":
+            f.combo("Extension point", l.label,
+                    lambda: [""] + [e["name"] for e in (dst.ext_points if dst else [])],
+                    self._setter(l, "label"), editable=True)
             f.entry("Condition", l.guard, self._setter(l, "guard"))
         elif k in END_KINDS or k in ("generalization", "realization", "dependency"):
             f.entry("Name", l.label, self._setter(l, "label"))
+            if d.dtype == "class":
+                f.combo("Stereotype", l.stereo, LINK_STEREOTYPES, self._setter(l, "stereo"),
+                        editable=True)
         if k not in ("notelink", "include", "extend", "transition", "flow", "sync", "async",
-                     "return"):
+                     "return", "create", "destroy", "objectflow", "exception"):
             f.text("Documentation", l.doc, self._setter(l, "doc"), height=2)
         f.info("From", (src.display_name() or SHAPE_KINDS[src.kind]["title"]) if src else "?")
         f.info("To", (dst.display_name() or SHAPE_KINDS[dst.kind]["title"]) if dst else "?")
@@ -378,10 +417,17 @@ class PropertiesPanel(tk.Frame):
         if k in END_KINDS:
             body = self._section("Ends")
             f = Form(body, app)
+            vis = [("", "(not shown)")] + VIS_OPTIONS
             f.entry("Source role", l.src_role, self._setter(l, "src_role"))
-            f.entry("Source multiplicity", l.src_label, self._setter(l, "src_label"))
+            f.combo("Role visibility", l.src_vis, None, self._setter(l, "src_vis"), options=vis)
+            f.combo("Source multiplicity", l.src_label, MULTIPLICITIES,
+                    self._setter(l, "src_label"), editable=True)
+            f.entry("Source qualifier", l.src_qual, self._setter(l, "src_qual"))
             f.entry("Target role", l.dst_role, self._setter(l, "dst_role"))
-            f.entry("Target multiplicity", l.dst_label, self._setter(l, "dst_label"))
+            f.combo("Role visibility", l.dst_vis, None, self._setter(l, "dst_vis"), options=vis)
+            f.combo("Target multiplicity", l.dst_label, MULTIPLICITIES,
+                    self._setter(l, "dst_label"), editable=True)
+            f.entry("Target qualifier", l.dst_qual, self._setter(l, "dst_qual"))
             f.combo("Navigable", l.nav, None, self._setter(l, "nav"),
                     options=[("none", "Not shown"), ("target", "To target"),
                              ("source", "To source"), ("both", "Both ways")])

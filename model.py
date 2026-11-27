@@ -58,8 +58,49 @@ SHAPE_KINDS = {
     "fork": {"title": "Fork / join", "w": 120, "h": 8, "geom": "rect", "name": ""},
     "state": {"title": "State", "w": 150, "h": 66, "geom": "rect",
               "name": "State", "numbered": True, "named": True},
+    # --- activity diagram: events, objects, partitions
+    "callactivity": {"title": "Call activity", "w": 150, "h": 60, "geom": "rect",
+                     "name": "Activity", "numbered": True, "named": True},
+    "acceptevent": {"title": "Accept event", "w": 140, "h": 50, "geom": "rect",
+                    "name": "Event", "numbered": True, "named": True},
+    "timeevent": {"title": "Accept time event", "w": 140, "h": 46, "geom": "rect",
+                  "name": "Timeout", "named": True},
+    "sendsignal": {"title": "Send signal", "w": 140, "h": 50, "geom": "rect",
+                   "name": "Signal", "numbered": True, "named": True},
+    "object": {"title": "Object node", "w": 120, "h": 46, "geom": "rect",
+               "name": "Object", "numbered": True, "named": True},
+    "pin": {"title": "Pin", "w": 14, "h": 14, "geom": "rect", "name": "",
+            "named": True, "fixed": True},
+    "partition": {"title": "Partition (swimlane)", "w": 230, "h": 400, "geom": "rect",
+                  "name": "Partition", "numbered": True, "named": True, "container": True},
+    "region": {"title": "Interruptible region", "w": 280, "h": 170, "geom": "rect",
+               "name": "", "named": True, "container": True},
+    # --- state machine: more states and pseudo-states
+    "composite": {"title": "Composite state", "w": 380, "h": 240, "geom": "rect",
+                  "name": "Composite", "numbered": True, "named": True,
+                  "container": True, "linkable": True},
+    "submachine": {"title": "Submachine state", "w": 170, "h": 66, "geom": "rect",
+                   "name": "Submachine", "numbered": True, "named": True},
+    "history": {"title": "History (shallow, H)", "w": 28, "h": 28, "geom": "ellipse",
+                "name": "", "fixed": True},
+    "deephistory": {"title": "History (deep, H*)", "w": 28, "h": 28, "geom": "ellipse",
+                    "name": "", "fixed": True},
+    "entrypoint": {"title": "Entry point", "w": 18, "h": 18, "geom": "ellipse",
+                   "name": "Enter", "named": True, "fixed": True},
+    "exitpoint": {"title": "Exit point", "w": 18, "h": 18, "geom": "ellipse",
+                  "name": "Leave", "named": True, "fixed": True},
+    "terminate": {"title": "Terminate", "w": 24, "h": 24, "geom": "ellipse",
+                  "name": "", "fixed": True},
     "note": {"title": "Note", "w": 150, "h": 70, "geom": "rect", "name": ""},
+    "constraint": {"title": "Constraint", "w": 200, "h": 56, "geom": "rect", "name": ""},
 }
+
+NOTE_KINDS = ("note", "constraint")
+# small shapes that sit on the border of another shape (drawn in front, move with it)
+BORDER_KINDS = ("pin", "entrypoint", "exitpoint")
+ACTIVITY_NODES = ("action", "callactivity", "acceptevent", "sendsignal", "timeevent",
+                  "object")
+STATE_NODES = ("state", "composite", "submachine")
 
 LINK_KINDS = {
     "association": {"title": "Association", "dash": False, "src": "none", "dst": "none", "label": ""},
@@ -73,6 +114,10 @@ LINK_KINDS = {
     "sync": {"title": "Synchronous message", "dash": False, "src": "none", "dst": "filled", "label": "message"},
     "async": {"title": "Asynchronous message", "dash": False, "src": "none", "dst": "open", "label": "signal"},
     "return": {"title": "Return message", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "create": {"title": "Create message", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "destroy": {"title": "Destroy message", "dash": False, "src": "none", "dst": "open", "label": ""},
+    "objectflow": {"title": "Object flow", "dash": False, "src": "none", "dst": "open", "label": ""},
+    "exception": {"title": "Exception flow", "dash": False, "src": "none", "dst": "open", "label": ""},
     "flow": {"title": "Control flow", "dash": False, "src": "none", "dst": "open", "label": ""},
     "transition": {"title": "Transition", "dash": False, "src": "none", "dst": "open", "label": ""},
     "notelink": {"title": "Note link", "dash": True, "src": "none", "dst": "none", "label": ""},
@@ -90,16 +135,32 @@ DIAGRAM_TYPES = {
                 "links": ["association", "include", "extend", "generalization"]},
     "sequence": {"title": "Sequence diagram", "link_group": "Messages",
                  "shapes": ["lifeline", "activation", "fragment"],
-                 "links": ["sync", "async", "return"]},
+                 "links": ["sync", "async", "return", "create", "destroy"]},
     "activity": {"title": "Activity diagram", "link_group": "Flows",
-                 "shapes": ["initial", "action", "decision", "fork", "final",
-                            "flowfinal"],
-                 "links": ["flow"]},
+                 "groups": [("Nodes", ["initial", "action", "callactivity", "decision",
+                                       "fork", "final", "flowfinal"]),
+                            ("Events and signals", ["acceptevent", "timeevent",
+                                                    "sendsignal"]),
+                            ("Objects", ["object", "pin"]),
+                            ("Partitions and regions", ["partition", "region"])],
+                 "links": ["flow", "objectflow", "exception"]},
     "state": {"title": "State machine diagram", "link_group": "Transitions",
-              "shapes": ["initial", "state", "decision", "fork", "final"],
+              "groups": [("States", ["state", "composite", "submachine"]),
+                         ("Pseudo-states", ["initial", "final", "terminate", "decision",
+                                            "fork", "history", "deephistory"]),
+                         ("Entry and exit points", ["entrypoint", "exitpoint"])],
               "links": ["transition"]},
 }
-COMMON_SHAPES = ["note"]
+for _info in DIAGRAM_TYPES.values():           # "shapes" is always the flat list
+    if "groups" in _info:
+        _info["shapes"] = [k for _t, ks in _info["groups"] for k in ks]
+
+
+def shape_groups(dtype):
+    """[(group title, [shape kinds])] used by the palette and the Insert menu."""
+    info = DIAGRAM_TYPES[dtype]
+    return info.get("groups") or [("Elements", info["shapes"])]
+COMMON_SHAPES = ["note", "constraint"]
 COMMON_LINKS = ["notelink"]
 
 SHAPE_PROPS = {
@@ -107,11 +168,13 @@ SHAPE_PROPS = {
     "attrs": [], "ops": [], "literals": [], "typ": "",
     "operands": [{"guard": ""}], "entry": "", "doact": "", "exit": "",
     "fill": None, "line": None, "show_attrs": True, "show_ops": True,
+    "regions": 1, "ext_points": [],
 }
 LINK_PROPS = {
     "label": None, "args": "", "guard": "", "action": "",
     "src_label": "", "dst_label": "", "src_role": "", "dst_role": "",
     "nav": "none", "doc": "", "bends": [], "y": 0, "line": None,
+    "src_vis": "", "dst_vis": "", "src_qual": "", "dst_qual": "", "stereo": "",
 }
 
 
@@ -257,6 +320,20 @@ def class_layout(s):
     return head, stereo, secs
 
 
+def operand_splits(s):
+    """Heights (from the top of a combined fragment) where operands 2..n begin.
+    Operands start out equally tall; dragging a divider stores it as "at" (0..1)."""
+    n = len(s.operands)
+    if n <= 1:
+        return []
+    ats = [op.get("at") for op in s.operands[1:]]
+    ok = (all(isinstance(a, (int, float)) and 0 < a < 1 for a in ats) and
+          all(a < b for a, b in zip(ats, ats[1:])))
+    if ok:
+        return [a * s.h for a in ats]
+    return [s.h * i / n for i in range(1, n)]
+
+
 def state_lines(s):
     out = []
     for key, label in (("entry", "entry"), ("doact", "do"), ("exit", "exit")):
@@ -309,11 +386,39 @@ class Shape:
                 self.w = max(self.w, max(MEASURE(t) for t in lines) + 24)
         elif self.kind == "lifeline":
             self.w = max(self.w, MEASURE(self.display_name(), True) + 24)
+        elif self.kind == "composite":
+            lines = state_lines(self)
+            need = [MEASURE(self.name, True) + 40] + [MEASURE(t) + 40 for t in lines]
+            self.w = max(self.w, max(need))
+            self.h = max(self.h, self.title_band()[1] + 40 * max(1, self.regions))
+        elif self.kind == "submachine":
+            self.w = max(self.w, MEASURE(self.display_name(), True) + 56)
+        elif self.kind == "object":
+            self.w = max(self.w, MEASURE(self.display_name(), True) + 24)
+        elif self.kind in ("acceptevent", "sendsignal", "callactivity"):
+            self.w = max(self.w, MEASURE(self.name, True) + 50)
+        elif self.kind == "usecase" and self.ext_points:
+            rows = ["extension points"] + [e["name"] for e in self.ext_points]
+            self.h = max(self.h, LINE_H * (len(rows) + 1) + 40)
+            self.w = max(self.w, max(MEASURE(r) for r in rows + [self.name]) + 56)
+        elif self.kind == "actor" and self.stereo.strip():
+            self.h = max(self.h, 118)
 
     def display_name(self):
-        if self.kind == "lifeline" and self.typ:
+        if self.kind in ("lifeline", "submachine", "object") and self.typ:
             return "%s : %s" % (self.name, self.typ)
         return self.name
+
+    def title_band(self):
+        """('top' | 'left', size): the strip of a container that reacts to clicks."""
+        k = self.kind
+        if k == "partition":
+            return ("left", 28) if self.w > self.h else ("top", 28)
+        if k == "composite":
+            return ("top", 34 + LINE_H * len(state_lines(self)))
+        if k == "region":
+            return ("top", 22)
+        return ("top", 26)
 
     def contains(self, px, py):
         return (self.x <= px <= self.x + self.w and
@@ -325,7 +430,9 @@ class Shape:
             return False
         if SHAPE_KINDS[self.kind].get("container"):
             band = 8
-            return (py <= self.y + 26 or px <= self.x + band or
+            side, size = self.title_band()
+            in_title = (px <= self.x + size) if side == "left" else (py <= self.y + size)
+            return (in_title or px <= self.x + band or
                     px >= self.x + self.w - band or py >= self.y + self.h - band)
         return True
 
@@ -411,13 +518,18 @@ def link_text(l):
         return t
     if k in ("sync", "async"):
         return ((guard + " ") if guard else "") + "%s(%s)" % (l.label, l.args)
+    if k in ("create", "destroy"):
+        return "«%s»" % k + ("\n%s(%s)" % (l.label, l.args) if l.label else "")
     if k == "include":
         return "«include»"
     if k == "extend":
-        return "«extend»" + ("\n" + guard if guard else "")
-    if k in ("flow", "return"):
+        return "«extend»" + ("\n" + l.label if l.label else "") + ("\n" + guard if guard else "")
+    if k in ("flow", "return", "objectflow"):
         return ((guard + " ") if guard else "") + l.label
-    return l.label
+    t = l.label
+    if l.stereo.strip():
+        t = "«%s»" % l.stereo.strip() + ("\n" + t if t else "")
+    return t
 
 
 def link_heads(l):
@@ -433,19 +545,33 @@ def link_heads(l):
 
 def can_link(dtype, kind, src, dst):
     """Which elements may be connected by this kind of link."""
-    if SHAPE_KINDS[src.kind].get("container") or SHAPE_KINDS[dst.kind].get("container"):
-        return False
+    for sh in (src, dst):
+        info = SHAPE_KINDS[sh.kind]
+        if info.get("container") and not info.get("linkable"):
+            return False
     if kind == "notelink":
-        return src.kind == "note" or dst.kind == "note"
-    if src.kind == "note" or dst.kind == "note":
+        return src.kind in NOTE_KINDS or dst.kind in NOTE_KINDS
+    if src.kind in NOTE_KINDS or dst.kind in NOTE_KINDS:
         return False
     if src is dst and dtype in ("usecase", "activity"):
         return False
     if dtype == "sequence":
-        return (src.kind in ("lifeline", "activation") and
-                dst.kind in ("lifeline", "activation"))
+        ends = ("lifeline", "activation")
+        if not (src.kind in ends and dst.kind in ends):
+            return False
+        if kind in ("create", "destroy"):
+            return dst.kind == "lifeline" and src is not dst
+        return True
     if dtype in ("activity", "state"):
-        return src.kind not in ("final", "flowfinal") and dst.kind != "initial"
+        if src.kind in ("final", "flowfinal", "terminate") or dst.kind == "initial":
+            return False
+        if dtype == "activity":
+            data = ("object", "pin")
+            if kind == "flow" and (src.kind in data or dst.kind in data):
+                return False                  # data moves along object flows
+            if kind == "objectflow" and not (src.kind in data or dst.kind in data):
+                return False                  # object flows touch an object or a pin
+        return True
     if dtype == "usecase":
         if kind in ("include", "extend"):
             return src.kind == dst.kind == "usecase"
@@ -521,9 +647,33 @@ class Diagram:
         self.links.remove(link)
 
     def ordered_shapes(self):
-        back = [s for s in self.shapes if SHAPE_KINDS[s.kind].get("container")]
-        front = [s for s in self.shapes if not SHAPE_KINDS[s.kind].get("container")]
-        return back + front
+        back, mid, front = [], [], []
+        for s in self.shapes:
+            if SHAPE_KINDS[s.kind].get("container"):
+                back.append(s)
+            elif s.kind in BORDER_KINDS:
+                front.append(s)
+            else:
+                mid.append(s)
+        return back + mid + front
+
+    def destroy_y(self, shape):
+        """Where a destroy message ends the lifeline (None when it is never destroyed)."""
+        ys = [l.y for l in self.links if l.kind == "destroy" and l.dst == shape.id]
+        return min(ys) if ys else None
+
+    def attached(self, host):
+        """Pins / entry and exit points sitting on the border of a shape: they move with it."""
+        if host.kind in ACTIVITY_NODES:
+            want = ("pin",)
+        elif host.kind in STATE_NODES:
+            want = ("entrypoint", "exitpoint")
+        else:
+            return []
+        return [s for s in self.shapes
+                if s.kind in want and s is not host
+                and host.x - 12 <= s.cx <= host.x + host.w + 12
+                and host.y - 12 <= s.cy <= host.y + host.h + 12]
 
     def shape_at(self, px, py):
         for s in reversed(self.ordered_shapes()):
@@ -537,9 +687,14 @@ class Diagram:
         for s in self.shapes:
             if s is container:
                 continue
-            if (s.x >= container.x and s.y >= container.y and
-                    s.x + s.w <= container.x + container.w and
-                    s.y + s.h <= container.y + container.h):
+            inside = (s.x >= container.x and s.y >= container.y and
+                      s.x + s.w <= container.x + container.w and
+                      s.y + s.h <= container.y + container.h)
+            if (not inside and s.kind in BORDER_KINDS and
+                    container.x - 12 <= s.cx <= container.x + container.w + 12 and
+                    container.y - 12 <= s.cy <= container.y + container.h + 12):
+                inside = True                 # sits on the border: still belongs to it
+            if inside:
                 out.append(s)
         return out
 
@@ -548,6 +703,12 @@ class Diagram:
         src, dst = self.get(link.src), self.get(link.dst)
         if self.dtype == "sequence":
             y = link.y
+            if link.kind == "create" and dst.kind == "lifeline":
+                y = dst.y + min(36, dst.h) / 2          # arrow ends at the lifeline's head
+                x_dst = dst.x if src.cx < dst.cx else dst.x + dst.w
+                return [(_seq_x(src, dst), y), (x_dst, y)]
+            if link.kind == "destroy" and dst.kind == "lifeline":
+                return [(_seq_x(src, dst), y), (dst.cx, y)]
             if src is dst:
                 x = _seq_x(src, None)
                 return [(x, y), (x + 48, y), (x + 48, y + 24), (x, y + 24)]

@@ -7,8 +7,8 @@ from tkinter import ttk
 
 import model
 import theme
-from model import (CLASS_LIKE, LINK_KINDS, SHAPE_KINDS, Link, Shape, can_link,
-                   class_layout, dist_to_segment)
+from model import (CLASS_LIKE, LINK_KINDS, NOTE_KINDS, SHAPE_KINDS, Link, Shape,
+                   can_link, class_layout, dist_to_segment)
 from render import TkPainter, draw_diagram, draw_overlay, label_anchor
 
 GRID = 20          # distance of the grid lines
@@ -308,6 +308,19 @@ class CanvasView(tk.Frame):
                 return name
         return None
 
+    def _split_handle_at(self, x, y):
+        """Index of the operand whose divider handle is under (x, y), or None."""
+        if len(self.selection) != 1 or not isinstance(self.selection[0], Shape):
+            return None
+        s = self.selection[0]
+        if s.kind != "fragment":
+            return None
+        r = theme.px(7) / self.scale
+        for i, off in enumerate(model.operand_splits(s)):
+            if abs(x - (s.x + s.w - 14)) <= r and abs(y - (s.y + off)) <= r:
+                return i + 1
+        return None
+
     def _link_handle_at(self, x, y):
         if len(self.selection) != 1 or not isinstance(self.selection[0], Link):
             return None
@@ -351,6 +364,16 @@ class CanvasView(tk.Frame):
             self.drag = {"type": "bend", "link": link, "i": lh[1], "moved": True}
             self.redraw()
             return
+        sp = self._split_handle_at(x, y)
+        if sp:
+            s = self.selection[0]
+            self._drag_id += 1
+            self.app.touch(("split", self._drag_id))
+            if any("at" not in op for op in s.operands[1:]):   # fix the current positions
+                for i, off in enumerate(model.operand_splits(s)):
+                    s.operands[i + 1]["at"] = off / s.h
+            self.drag = {"type": "split", "shape": s, "i": sp, "moved": True}
+            return
         hn = self._handle_at(x, y)
         if hn:
             s = self.selection[0]
@@ -381,7 +404,7 @@ class CanvasView(tk.Frame):
                 self.select(self.selection)
             else:
                 self.select([l])
-            if d.dtype == "sequence":
+            if d.dtype == "sequence" and l.kind != "create":   # a create message follows its lifeline
                 self.drag = {"type": "message", "link": l, "moved": False, "x0": x, "y0": y}
             return
         if not shift:
@@ -396,6 +419,10 @@ class CanvasView(tk.Frame):
             moving.append(s)
             if SHAPE_KINDS[s.kind].get("container"):
                 for ch in d.children_of(s):
+                    if ch not in moving:
+                        moving.append(ch)
+            else:
+                for ch in d.attached(s):          # pins, entry / exit points follow
                     if ch not in moving:
                         moving.append(ch)
         ids = {s.id for s in moving}
@@ -451,6 +478,14 @@ class CanvasView(tk.Frame):
             self.redraw()
         elif t == "bend":
             dr["link"].bends[dr["i"]] = [self.snap(x), self.snap(y)]
+            self.redraw()
+        elif t == "split":
+            s, i = dr["shape"], dr["i"]
+            ops = s.operands
+            gap = min(0.4, 24.0 / max(1.0, s.h))
+            lo = (ops[i - 1].get("at", 0) if i > 1 else 0) + gap
+            hi = (ops[i + 1].get("at", 1) if i + 1 < len(ops) else 1) - gap
+            ops[i]["at"] = min(max((self.snap(y) - s.y) / s.h, lo), max(lo, hi))
             self.redraw()
         elif t == "link":
             if self.pending:
@@ -549,7 +584,7 @@ class CanvasView(tk.Frame):
             if dr.get("moved"):
                 self._finish_link(self.diagram.shape_at(x, y), x, y)
             self.redraw()
-        elif t in ("move", "resize", "message", "bend"):
+        elif t in ("move", "resize", "message", "bend", "split"):
             self.redraw()
             if dr.get("moved"):
                 self.app.edit_finished()
@@ -654,7 +689,9 @@ class CanvasView(tk.Frame):
             return
         cur = ""
         hn = self._handle_at(x, y)
-        if hn:
+        if self._split_handle_at(x, y):
+            cur = "sb_v_double_arrow"
+        elif hn:
             cur = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
                    "e": "sb_h_double_arrow", "w": "sb_h_double_arrow"}.get(hn, "sizing")
         elif self._link_handle_at(x, y):
@@ -707,6 +744,16 @@ class CanvasView(tk.Frame):
             return (x + 30, y + 10, 70)
         if k == "state" and any((s.entry, s.doact, s.exit)):
             return (x + w / 2, y + 16, max(90, w - 16))
+        if k == "composite":
+            return (x + w / 2, y + 16, max(110, w / 2))
+        if k == "partition":
+            if w > h:
+                return (x + 90, y + 14, 130)
+            return (x + w / 2, y + 14, max(110, w / 2))
+        if k == "region":
+            return (x + 70, y + 11, 120)
+        if k in ("pin", "entrypoint", "exitpoint"):
+            return (x + w / 2, y - 14, 120)
         return (x + w / 2, y + h / 2, max(90, w - 16))
 
     def begin_rename(self, obj):
@@ -716,7 +763,7 @@ class CanvasView(tk.Frame):
         C = theme.C
         z = self.scale
         if isinstance(obj, Shape):
-            if obj.kind == "note":
+            if obj.kind in NOTE_KINDS:
                 self.app.focus_properties()
                 return
             if not SHAPE_KINDS[obj.kind].get("named"):

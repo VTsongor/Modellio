@@ -11,13 +11,14 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import codegen
 import icons
 import model
 import render
 import theme
 from canvas_view import CanvasView
 from model import (COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES, LINK_KINDS, PRIMITIVES,
-                   SHAPE_KINDS, Diagram, Project)
+                   SHAPE_KINDS, Diagram, Project, shape_groups)
 from panels import Explorer, Palette, TabBar
 from props import PropertiesPanel
 from widgets import IconButton, Tooltip
@@ -195,6 +196,8 @@ class App:
         f.add_command(label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
         f.add_separator()
         f.add_command(label="Export diagram as SVG...", command=self.export_svg)
+        f.add_command(label="Export Java code (class diagrams)...", command=self.export_java)
+        f.add_command(label="Export XMI model (class diagrams)...", command=self.export_xmi)
         f.add_separator()
         f.add_command(label="Exit", command=self.on_close)
         m.add_cascade(label="File", menu=f)
@@ -264,7 +267,16 @@ class App:
         m = self.insert_menu
         m.delete(0, "end")
         info = DIAGRAM_TYPES[self.current.dtype]
-        for k in info["shapes"] + COMMON_SHAPES:
+        groups = shape_groups(self.current.dtype)
+        for title, kinds in groups:
+            target = m
+            if len(groups) > 1:               # long lists become drop-down groups
+                target = tk.Menu(m, tearoff=0)
+                m.add_cascade(label=title, menu=target)
+            for k in kinds:
+                target.add_command(label=SHAPE_KINDS[k]["title"],
+                                   command=lambda t="s:" + k: self.set_tool(t))
+        for k in COMMON_SHAPES:
             m.add_command(label=SHAPE_KINDS[k]["title"], command=lambda t="s:" + k: self.set_tool(t))
         m.add_separator()
         for k in info["links"] + COMMON_LINKS:
@@ -501,6 +513,56 @@ class App:
         for o in objs:
             setattr(o, attr, value)
         self.content_changed()
+
+    def composite_names(self):
+        """Names a submachine state can refer to: composite states and state machines."""
+        names = []
+        for d in self.project.diagrams:
+            if d.dtype == "state" and d.name not in names:
+                names.append(d.name)
+            for s in d.shapes:
+                if s.kind == "composite" and s.name and s.name not in names:
+                    names.append(s.name)
+        return names
+
+    def set_regions(self, s, value):
+        try:
+            n = max(1, min(8, int(value)))
+        except ValueError:
+            return
+        if n == s.regions:
+            return
+        self.touch(("regions", id(s)))
+        s.regions = n
+        s.fit()
+        self.content_changed()
+        self.view.select([s])
+
+    def add_accessors(self, s, idx):
+        """Create the public getX() / setX(value) operations of an attribute."""
+        if idx is None or idx >= len(s.attrs):
+            self.set_status("Select an attribute in the list first.")
+            return
+        a = s.attrs[idx]
+        cap = a["name"][:1].upper() + a["name"][1:]
+        have = {o["name"] for o in s.ops}
+        new = []
+        if "get" + cap not in have:
+            new.append({"vis": "+", "name": "get" + cap, "params": [], "ret": a["type"] or "void",
+                        "static": bool(a.get("static")), "abstract": False})
+        if "set" + cap not in have and not a.get("readonly"):
+            new.append({"vis": "+", "name": "set" + cap,
+                        "params": [{"name": "value", "type": a["type"] or "int", "default": ""}],
+                        "ret": "void", "static": bool(a.get("static")), "abstract": False})
+        if not new:
+            self.set_status("get%s / set%s already exist." % (cap, cap))
+            return
+        self.touch()
+        s.ops.extend(new)
+        s.fit()
+        self.content_changed()
+        self.props.show()
+        self.set_status("Added %s." % " and ".join(o["name"] for o in new))
 
     def set_geometry(self, s, key, text):
         try:
@@ -844,6 +906,46 @@ class App:
             return
         try:
             render.export_svg(path, self.current, theme.LIGHT)
+        except OSError as err:
+            messagebox.showerror("Export", "Cannot export:\n%s" % err)
+            return
+        self.set_status("Exported %s" % path)
+
+    def _class_model_check(self):
+        by_name, _ = codegen.class_diagram_items(self.project)
+        if not by_name:
+            messagebox.showinfo("Export", "There is no named class, interface or enumeration "
+                                          "in a class diagram yet.")
+            return False
+        return True
+
+    def export_java(self):
+        """One .java skeleton file per class / interface / enumeration."""
+        if not self._class_model_check():
+            return
+        folder = filedialog.askdirectory(title="Folder for the Java files")
+        if not folder:
+            return
+        files = codegen.java_files(self.project)
+        try:
+            for name, text in files.items():
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+        except OSError as err:
+            messagebox.showerror("Export", "Cannot export:\n%s" % err)
+            return
+        self.set_status("Wrote %d Java files to %s" % (len(files), folder))
+
+    def export_xmi(self):
+        if not self._class_model_check():
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".xmi", initialfile=self.project.name,
+                                            filetypes=[("XMI model", "*.xmi"), ("XML", "*.xml")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(codegen.xmi(self.project))
         except OSError as err:
             messagebox.showerror("Export", "Cannot export:\n%s" % err)
             return

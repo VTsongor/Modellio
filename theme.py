@@ -18,6 +18,8 @@ LIGHT = {
     "f_lifeline": "#d6e6ff", "f_fragment": "#fdecb8", "f_action": "#e3e8ff",
     "f_state": "#d9f5e3", "f_decision": "#fdecb8", "f_note": "#fff6bf",
     "f_activation": "#e5e7eb", "f_actor": "#ffffff",
+    "f_object": "#ffe7d1", "f_partition": "#f5f7fb", "f_region": "#fbfbfd",
+    "f_composite": "#ecf7f0",
 }
 
 DARK = {
@@ -34,12 +36,24 @@ DARK = {
     "f_lifeline": "#2b4a78", "f_fragment": "#6b5a1f", "f_action": "#35407a",
     "f_state": "#265a3c", "f_decision": "#6b5a1f", "f_note": "#5c5420",
     "f_activation": "#3a3e48", "f_actor": "#2b2e36",
+    "f_object": "#6b4a2b", "f_partition": "#23262e", "f_region": "#1e2027",
+    "f_composite": "#223a2c",
 }
+
+# elements that share the fill colour of another kind
+FILL_ALIAS = {"callactivity": "f_action", "acceptevent": "f_action", "timeevent": "f_action",
+              "sendsignal": "f_action", "submachine": "f_state", "constraint": "f_note",
+              "pin": "f_object", "history": "f_decision", "deephistory": "f_decision"}
 
 C = dict(LIGHT)          # the current theme; always the same dict object
 FAMILY = "Helvetica"
 PRESET_FILLS = ["#d6e6ff", "#d9f5e3", "#fdecb8", "#fbd9ea",
                 "#e6defd", "#ffd9cc", "#e5e7eb", "#ffffff"]
+
+
+def fill_of(kind):
+    """Default fill colour of an element kind in the current theme."""
+    return C.get(FILL_ALIAS.get(kind, "f_" + kind), C["shape_bg"])
 
 
 def set_theme(name):
