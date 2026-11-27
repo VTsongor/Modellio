@@ -139,7 +139,14 @@ class ScrollFrame(tk.Frame):
         self.canvas.unbind_all("<Button-5>")
 
     def _wheel(self, e):
-        if e.widget.winfo_class() in ("Treeview", "Text", "Listbox", "TCombobox"):
+        # On Windows the drop-down list of a combobox is a Tk window Python never wrapped,
+        # so e.widget is then a plain path string instead of a widget object.
+        try:
+            cls = e.widget.winfo_class() if isinstance(e.widget, tk.Misc) \
+                else self.tk.call("winfo", "class", e.widget)
+        except tk.TclError:
+            return
+        if cls in ("Treeview", "Text", "Listbox", "TCombobox", "TScrollbar"):
             return
         if getattr(e, "num", 0) == 4:
             d = -1

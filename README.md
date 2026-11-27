@@ -62,6 +62,24 @@ Not part of the program because they are theory rather than editor functions: UM
 the MOF / meta-model levels, scenario text generation (the slides say it is not part of UML),
 component and package diagrams (the course scope here is the five diagram types).
 
+## Saving a diagram as a picture
+
+**File > Export diagram as PNG...** writes the current diagram as a PNG at twice the screen size
+(sharp when pasted into Word; the file also carries its print size, so Word places it at the
+normal size). It is always drawn on a white page in the light theme, whatever theme the editor is in.
+
+* **Nothing is cut off.** The program first measures everything it is about to draw - shapes, link
+  labels and every piece of text - and cuts the image to exactly that, plus a margin.
+* **Text always fits its element.** An element that is too small for its own text (for example
+  a class whose name was typed longer than the box) is enlarged in the exported picture, using the
+  same fitting the editor does when you type. Nothing is ever made smaller, and the diagram in the
+  editor is not changed. The status bar says how many elements were enlarged.
+* Needs a TrueType font on the computer: Segoe UI (or Arial) on Windows, DejaVu Sans / Liberation /
+  Noto on Linux. If none can be found the program says so instead of writing a broken file.
+
+**File > Export diagram as SVG...** is the vector version (scales without limit, but it is
+drawn with whatever font the program that opens it has).
+
 ## Using it
 
 * **Add elements**: pick one in the *palette* (grouped, collapsible) or in the *Insert* menu, then
@@ -84,7 +102,7 @@ component and package diagrams (the course scope here is the five diagram types)
   to it. Right-click a diagram to rename / duplicate / delete.
 * Align / distribute (toolbar), smart alignment guides while moving (hold Alt to disable),
   grid and snapping, copy / cut / paste / duplicate, undo / redo, zoom, pan, dark theme (the default; View > Switch light / dark theme),
-  SVG export of the current diagram, Java and XMI export of the class diagrams.
+  PNG and SVG export of the current diagram, Java and XMI export of the class diagrams.
 
 ### Keyboard and mouse
 
@@ -118,6 +136,7 @@ panels.py       model explorer, palette, tab bar
 props.py        properties panel and the list editors for attributes / operations / ...
 widgets.py      small reusable widgets: icon button, tooltip, scroll frame, list editor
 codegen.py      Java skeleton and XMI export of the class diagrams (no tkinter)
+pngexport.py    PNG export: image writer, anti-aliased rasteriser, TrueType reader (no tkinter)
 icons.py        all icons, drawn in code (anti-aliased), so there are no image files
 theme.py        light and dark colour sets, fonts, ttk styling
 ```

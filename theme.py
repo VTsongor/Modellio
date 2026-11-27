@@ -51,9 +51,10 @@ PRESET_FILLS = ["#d6e6ff", "#d9f5e3", "#fdecb8", "#fbd9ea",
                 "#e6defd", "#ffd9cc", "#e5e7eb", "#ffffff"]
 
 
-def fill_of(kind):
-    """Default fill colour of an element kind in the current theme."""
-    return C.get(FILL_ALIAS.get(kind, "f_" + kind), C["shape_bg"])
+def fill_of(kind, palette=None):
+    """Default fill colour of an element kind in a palette (the current theme if none given)."""
+    pal = C if palette is None else palette
+    return pal.get(FILL_ALIAS.get(kind, "f_" + kind), pal["shape_bg"])
 
 
 def set_theme(name):

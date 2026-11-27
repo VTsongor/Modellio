@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import codegen
 import icons
 import model
+import pngexport
 import render
 import theme
 from canvas_view import CanvasView
@@ -195,6 +196,7 @@ class App:
         f.add_command(label="Save", accelerator="Ctrl+S", command=self.save)
         f.add_command(label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
         f.add_separator()
+        f.add_command(label="Export diagram as PNG...", command=self.export_png)
         f.add_command(label="Export diagram as SVG...", command=self.export_svg)
         f.add_command(label="Export Java code (class diagrams)...", command=self.export_java)
         f.add_command(label="Export XMI model (class diagrams)...", command=self.export_xmi)
@@ -899,9 +901,36 @@ class App:
         self.set_status("Saved %s" % path)
         return True
 
+    @staticmethod
+    def _file_name(name):
+        """A diagram name as a file name ('Class: bank (EA02)' has a colon, which Windows refuses)."""
+        out = "".join("_" if ch in '<>:"/\\|?*' else ch for ch in name).strip(" .")
+        return out or "diagram"
+
+    def export_png(self):
+        """PNG at 2x size (sharp when pasted into Word), cut to the measured extent of the
+        drawing, so no text is cropped; elements too small for their text are enlarged."""
+        path = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG image", "*.png")],
+                                            initialfile=self._file_name(self.current.name))
+        if not path:
+            return
+        self.root.config(cursor="watch")
+        self.root.update_idletasks()
+        try:
+            info = pngexport.export_png(path, self.current, theme.LIGHT, 2.0, theme.FAMILY)
+        except (OSError, pngexport.FontError) as err:
+            messagebox.showerror("Export", "Cannot export:\n%s" % err)
+            return
+        finally:
+            self.root.config(cursor="")
+        note = ""
+        if info["enlarged"]:
+            note = ", %d element%s enlarged so the text fits" % (info["enlarged"], "" if info["enlarged"] == 1 else "s")
+        self.set_status("Exported %s (%d x %d px%s)" % (path, info["width"], info["height"], note))
+
     def export_svg(self):
         path = filedialog.asksaveasfilename(defaultextension=".svg", filetypes=[("SVG image", "*.svg")],
-                                            initialfile=self.current.name)
+                                            initialfile=self._file_name(self.current.name))
         if not path:
             return
         try:

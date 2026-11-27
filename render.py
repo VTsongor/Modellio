@@ -327,7 +327,7 @@ def draw_shape(p, s, C, d=None):
         p.line([(rx + 5, ry + 4), (rx + 5, ry + 10)], line, 1.3)
 
     elif k in ("acceptevent", "timeevent", "sendsignal"):
-        fill = s.fill or theme.fill_of(k)
+        fill = s.fill or theme.fill_of(k, C)
         tc = theme.text_on(s.fill, ink) if s.fill else ink
         n = min(16, w / 4)
         if k == "sendsignal":
