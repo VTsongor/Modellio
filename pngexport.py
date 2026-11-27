@@ -10,8 +10,12 @@ How it works
     piece of text - and the image is cut exactly to that, so nothing is ever cropped.
   * Before drawing, an element that is too small for its own text is enlarged
     (Shape.fit(), the same routine the editor uses); nothing is ever made smaller.
+    The exception is an element the user cut short by hand while "Fit elements to their
+    text" is off: that one is drawn as it is on screen, with the text that does not fit
+    left out (render.ClipPainter).
 """
 import bisect
+import contextlib
 import math
 import os
 import struct
@@ -729,10 +733,10 @@ class PngPainter:
 
 
 # ======================================================================= export
-def fit_text(d, fonts):
-    """Enlarge every element that is too small for its own text (never shrinks).
-    The text is measured with the font the PNG is drawn in, not the editor's font, so the
-    check cannot disagree with the picture. Returns how many elements were enlarged."""
+@contextlib.contextmanager
+def png_measure(fonts):
+    """While active, every text measurement (fitting, shortening) uses the font the PNG is
+    drawn in instead of the editor's font, so none of them can disagree with the picture."""
     reg, bold = fonts.get(""), fonts.get("bold")
 
     def measure(text, is_bold=False):
@@ -740,16 +744,24 @@ def fit_text(d, fonts):
         return max(fonts.width(f, ln, NORMAL) for ln in (text.split("\n") or [""]))
 
     old, model.MEASURE = model.MEASURE, measure
-    n = 0
     try:
+        yield
+    finally:
+        model.MEASURE = old
+
+
+def fit_text(d, fonts):
+    """Enlarge every element that is too small for its own text (never shrinks), except the
+    ones the user cut short on purpose while 'fit elements to their text' is off.
+    Returns how many elements were enlarged."""
+    n = 0
+    with png_measure(fonts):
         for s in d.shapes:
             w, h = s.w, s.h
             s.fit()
             s.w, s.h = max(w, s.w), max(h, s.h)
             if (s.w, s.h) != (w, h):
                 n += 1
-    finally:
-        model.MEASURE = old
     return n
 
 
@@ -774,19 +786,20 @@ def export_png(path, diagram, C, scale=2.0, family=None, margin=24, max_pixels=1
     The image is cut to the measured extent of everything drawn (text included)."""
     d = model.Diagram.from_dict(diagram.to_dict())
     fonts = fonts or FontSet(family)
-    enlarged = fit_text(d, fonts)
-    probe = PngPainter(fonts)
-    render.draw_diagram(probe, d, C)
-    if probe.bb[0] == math.inf:
-        probe.bb = [0, 0, 240, 120]
-    x1, y1, x2, y2 = probe.bb
-    x1, y1, x2, y2 = x1 - margin, y1 - margin, x2 + margin, y2 + margin
-    lw, lh = x2 - x1, y2 - y1
-    scale = max(0.5, min(scale, math.sqrt(max_pixels / (lw * lh))))
-    W, H = int(math.ceil(lw * scale)), int(math.ceil(lh * scale))
-    bg = parse_color(C["canvas"])
-    raster = Raster(W, H, bg)
-    p = PngPainter(fonts, scale, (x1, y1), raster)
-    render.draw_diagram(p, d, C)
+    with png_measure(fonts):
+        enlarged = fit_text(d, fonts)
+        probe = PngPainter(fonts)
+        render.draw_diagram(probe, d, C)
+        if probe.bb[0] == math.inf:
+            probe.bb = [0, 0, 240, 120]
+        x1, y1, x2, y2 = probe.bb
+        x1, y1, x2, y2 = x1 - margin, y1 - margin, x2 + margin, y2 + margin
+        lw, lh = x2 - x1, y2 - y1
+        scale = max(0.5, min(scale, math.sqrt(max_pixels / (lw * lh))))
+        W, H = int(math.ceil(lw * scale)), int(math.ceil(lh * scale))
+        bg = parse_color(C["canvas"])
+        raster = Raster(W, H, bg)
+        p = PngPainter(fonts, scale, (x1, y1), raster)
+        render.draw_diagram(p, d, C)
     write_png(path, W, H, raster.buf, dpi=96 * scale)
     return {"width": W, "height": H, "scale": scale, "enlarged": enlarged}

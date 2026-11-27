@@ -610,6 +610,13 @@ def ic_grid(r, I):
         r.line((4, v), (20, v), ink, 1.2)
 
 
+def ic_fit(r, I):
+    ink = I["ink"]
+    r.rect(3.5, 5.5, 20.5, 18.5, ink, w=1.4)
+    r.line((7, 10), (17, 10), ink, 1.5)
+    r.line((7, 14), (14, 14), ink, 1.5)
+
+
 def ic_snap(r, I):
     ink = I["ink"]
     r.ellipse(12, 12, 6.5, 6.5, ink, w=1.5)
@@ -691,13 +698,6 @@ def ic_type(r, I):
     r.rrect(3.5, 3.5, 20.5, 20.5, 3.5, ink, fill=I["f_datatype"], w=1.3)
     r.line((8, 8), (16, 8), ink, 1.8)
     r.line((12, 8), (12, 17), ink, 1.8)
-
-
-def ic_align(r, I):
-    ink = I["ink"]
-    r.line((4, 3.5), (4, 20.5), ink, 1.6)
-    r.rect(7, 6, 19, 10, ink, w=1.4)
-    r.rect(7, 14, 14, 18, ink, w=1.4)
 
 
 def ic_swap(r, I):

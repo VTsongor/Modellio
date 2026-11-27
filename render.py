@@ -165,6 +165,102 @@ class SvgPainter:
                 x, y0 + i * lh, attrs, base, escape(ln)))
 
 
+class ClipPainter:
+    """Draws an element that was made smaller than its text (see Shape.manual).
+
+    Nothing is drawn outside the element: lines and filled areas are cut at its edge, a row of
+    text that does not fully fit is left out, and a line that is too wide is shortened and ends
+    with an ellipsis. It is done here, with plain characters, because a Tk canvas cannot clip, and
+    it makes the editor, the PNG and the SVG show exactly the same thing."""
+
+    PAD = 5
+
+    def __init__(self, inner, x1, y1, x2, y2):
+        self.inner = inner
+        self.box = (x1, y1, x2, y2)
+
+    def __getattr__(self, name):             # oval, poly, rrect ... are drawn as they are
+        return getattr(self.inner, name)
+
+    def line(self, pts, color, width=1.0, dash=False):
+        for a, b in zip(pts, pts[1:]):
+            seg = self._clip_segment(a, b)
+            if seg:
+                self.inner.line(list(seg), color, width, dash)
+
+    def rect(self, x1, y1, x2, y2, fill="", outline="", width=1.0, dash=False):
+        bx1, by1, bx2, by2 = self.box
+        x1, y1, x2, y2 = max(x1, bx1), max(y1, by1), min(x2, bx2), min(y2, by2)
+        if x2 > x1 and y2 > y1:
+            self.inner.rect(x1, y1, x2, y2, fill=fill, outline=outline, width=width, dash=dash)
+
+    def _clip_segment(self, a, b):
+        bx1, by1, bx2, by2 = self.box
+        (x1, y1), (x2, y2) = a, b
+        t0, t1 = 0.0, 1.0
+        for p, q in ((-(x2 - x1), x1 - bx1), (x2 - x1, bx2 - x1),
+                     (-(y2 - y1), y1 - by1), (y2 - y1, by2 - y1)):
+            if p == 0:
+                if q < 0:
+                    return None
+            else:
+                t = q / p
+                if p < 0:
+                    t0 = max(t0, t)
+                else:
+                    t1 = min(t1, t)
+        if t0 >= t1:
+            return None
+        return ((x1 + t0 * (x2 - x1), y1 + t0 * (y2 - y1)),
+                (x1 + t1 * (x2 - x1), y1 + t1 * (y2 - y1)))
+
+    def text(self, x, y, s, size=NORMAL, style="", color="#000", anchor="center",
+             width=None, justify="center", angle=0):
+        if width or angle or "\n" in s or not s:        # wrapped / turned text is left alone
+            return self.inner.text(x, y, s, size=size, style=style, color=color, anchor=anchor,
+                            width=width, justify=justify, angle=angle)
+        bx1, by1, bx2, by2 = self.box
+        lh = size * 1.25
+        if anchor.startswith("n"):
+            top = y
+        elif anchor.startswith("s"):
+            top = y - lh
+        else:
+            top = y - lh / 2
+        if top < by1 - 1 or top + lh > by2 + 1:            # the row is not inside: leave it out
+            return
+        if anchor in ("center", "n", "s"):
+            room = 2 * (min(x - bx1, bx2 - x) - self.PAD)
+        elif "w" in anchor:
+            room = bx2 - x - self.PAD
+        else:
+            room = x - bx1 - self.PAD
+        s = shorten(s, room, "bold" in style, size)
+        if s:
+            self.inner.text(x, y, s, size=size, style=style, color=color, anchor=anchor,
+                            width=width, justify=justify, angle=angle)
+
+
+def shorten(text, room, bold=False, size=NORMAL):
+    """text cut so that it is at most room wide, with an ellipsis where it was cut ('' if even
+    that does not fit)."""
+    k = size / NORMAL
+
+    def wide(t):
+        return model.MEASURE(t, bold) * k
+
+    if wide(text) <= room:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:                       # the longest start of the text that still fits with "..."
+        mid = (lo + hi + 1) // 2
+        if wide(text[:mid].rstrip() + "\u2026") <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo].rstrip() + "\u2026" if lo else ("\u2026" if wide("\u2026") <= room else "")
+
+
 # ----------------------------------------------------------------- shapes
 def draw_diagram(p, d, C, selected_links=()):
     for s in d.ordered_shapes():
@@ -180,6 +276,8 @@ def _shadow_rect(p, x, y, w, h, C):
 def draw_shape(p, s, C, d=None):
     k = s.kind
     x, y, w, h = s.x, s.y, s.w, s.h
+    if s.manual and not model.FIT_ALL and s.cuts_text():
+        p = ClipPainter(p, x, y, x + w, y + h)
     cx, cy = x + w / 2, y + h / 2
     line = s.line or C["line"]
     ink = C["text"]
@@ -188,7 +286,7 @@ def draw_shape(p, s, C, d=None):
         head_h, stereo, secs = class_layout(s)
         head_fill = s.fill or C["f_" + k]
         tc = theme.text_on(s.fill, ink) if s.fill else ink
-        _shadow_rect(p, x, y, w, h, C)
+        _shadow_rect(getattr(p, "inner", p), x, y, w, h, C)
         p.rect(x, y, x + w, y + h, fill=C["shape_bg"])
         p.rect(x, y, x + w, y + head_h, fill=head_fill)
         if stereo:

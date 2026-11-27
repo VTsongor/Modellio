@@ -123,6 +123,7 @@ class App:
         main.add(self.props, minsize=px(230), width=self.sizes[1], stretch="never")
         self.btn["grid"].set_active(self.view.show_grid)
         self.btn["snap"].set_active(self.view.snap_on)
+        self.btn["fit"].set_active(self.project.fit_text)
         if not self.v_expl.get():            # keep panels hidden through a theme switch
             main.forget(left)
         if not self.v_props.get():
@@ -169,8 +170,9 @@ class App:
         sep()
         btn("grid", self.toggle_grid, "Show grid", "grid")
         btn("snap", self.toggle_snap, "Snap to grid", "snap")
-        a = btn("align", self.popup_align, "Align and distribute selected elements")
-        self.align_btn = a
+        sep()
+        btn("fit", self.toggle_fit, "Fit elements to their text. Off: an element can be made "
+            "smaller than its text (the rest is cut off)", "fit")
         sep()
         btn("export", self.export_svg, "Export diagram as SVG")
         t = IconButton(bar, "theme", self.toggle_theme, "Switch light / dark theme")
@@ -231,6 +233,9 @@ class App:
         v.add_checkbutton(label="Snap to grid", variable=self.v_snap, command=self.toggle_snap_menu)
         v.add_checkbutton(label="Smart alignment guides", variable=self.v_guides,
                           command=lambda: setattr(self.view, "guides_on", self.v_guides.get()))
+        self.v_fit = tk.BooleanVar(value=False)
+        v.add_checkbutton(label="Fit elements to their text", variable=self.v_fit,
+                          command=self.toggle_fit_menu)
         v.add_separator()
         self.v_expl = tk.BooleanVar(value=True)
         self.v_props = tk.BooleanVar(value=True)
@@ -283,20 +288,6 @@ class App:
         m.add_separator()
         for k in info["links"] + COMMON_LINKS:
             m.add_command(label=LINK_KINDS[k]["title"], command=lambda t="l:" + k: self.set_tool(t))
-
-    def popup_align(self):
-        m = tk.Menu(self.root, tearoff=0)
-        for label, mode in (("Align left", "left"), ("Align center", "hcenter"),
-                            ("Align right", "right"), (None, None), ("Align top", "top"),
-                            ("Align middle", "vcenter"), ("Align bottom", "bottom"),
-                            (None, None), ("Space horizontally", "hdist"),
-                            ("Space vertically", "vdist")):
-            if label is None:
-                m.add_separator()
-            else:
-                m.add_command(label=label, command=lambda md=mode: self.view.align(md))
-        b = self.align_btn
-        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
 
     def bind_keys(self):
         r = self.root
@@ -381,6 +372,7 @@ class App:
         self.view.end_inline(False)
         x0, y0 = self.view.canvas.xview()[0], self.view.canvas.yview()[0]
         self.project = Project.from_dict(json.loads(data))
+        self.sync_fit()
         for d, z in zip(self.project.diagrams, zooms):
             d.zoom = z
         self.current = self.project.diagrams[min(cur, len(self.project.diagrams) - 1)]
@@ -546,25 +538,45 @@ class App:
             self.set_status("Select an attribute in the list first.")
             return
         a = s.attrs[idx]
-        cap = a["name"][:1].upper() + a["name"][1:]
+        if not a["name"]:
+            self.set_status("Give the attribute a name first.")
+            return
+        get_name, set_name = model.accessor_names(a)
         have = {o["name"] for o in s.ops}
         new = []
-        if "get" + cap not in have:
-            new.append({"vis": "+", "name": "get" + cap, "params": [], "ret": a["type"] or "void",
-                        "static": bool(a.get("static")), "abstract": False})
-        if "set" + cap not in have and not a.get("readonly"):
-            new.append({"vis": "+", "name": "set" + cap,
-                        "params": [{"name": "value", "type": a["type"] or "int", "default": ""}],
-                        "ret": "void", "static": bool(a.get("static")), "abstract": False})
+        if get_name not in have:
+            new.append(model.make_getter(a))
+        no_setter = a.get("readonly") or a.get("static")    # a setter would contradict this
+        if set_name not in have and not no_setter:
+            new.append(model.make_setter(a))
         if not new:
-            self.set_status("get%s / set%s already exist." % (cap, cap))
+            self.set_status("%s / %s already exist." % (get_name, set_name))
             return
         self.touch()
         s.ops.extend(new)
         s.fit()
         self.content_changed()
         self.props.show()
-        self.set_status("Added %s." % " and ".join(o["name"] for o in new))
+        text = "Added %s." % " and ".join(o["name"] for o in new)
+        if no_setter and set_name not in have:
+            text += " No %s: the attribute is %s." % (
+                set_name, "read-only" if a.get("readonly") else "static")
+        self.set_status(text)
+
+    def attr_changed(self, s, a, key, old, new):
+        """An attribute was edited in the Properties panel: keep its getter / setter in step."""
+        if key == "type":
+            names = model.retype_accessors(s, a, old, new)
+            if names:
+                s.fit()
+                self.props.refresh_ops()
+                self.set_status("%s now use%s the type '%s'." % (
+                    " and ".join(names), "s" if len(names) == 1 else "", new or "(none)"))
+        elif key in ("readonly", "static") and new:
+            text = model.setter_warning(s, a)
+            if text:
+                self.set_status(text)
+                messagebox.showwarning("Attribute and setter", text)
 
     def set_geometry(self, s, key, text):
         try:
@@ -575,6 +587,8 @@ class App:
             return
         self.touch(("geo", id(s), key))
         setattr(s, key, v)
+        if key in ("w", "h"):
+            s.sized_by_hand()
         s.fit()
         self.view.redraw()
         self.geometry_changed(s)
@@ -795,6 +809,65 @@ class App:
         if self.v_snap.get() != self.view.snap_on:
             self.toggle_snap()
 
+    # ---- "fit elements to their text" ----
+    def sync_fit(self):
+        """Make the switch (model flag, toolbar button, menu tick) show the project's setting."""
+        on = self.project.fit_text
+        model.FIT_ALL = on
+        self.v_fit.set(on)
+        if "fit" in self.btn:
+            self.btn["fit"].set_active(on)
+
+    def toggle_fit(self):
+        self.set_fit_text(not self.project.fit_text)
+
+    def toggle_fit_menu(self):
+        if self.v_fit.get() != self.project.fit_text:
+            self.set_fit_text(self.v_fit.get())
+
+    def set_fit_text(self, on):
+        """ON: every element grows until all its text shows (and remembers its old size).
+        OFF: elements that were only enlarged by the switch go back to their old size; the
+        ones the user resized meanwhile are left as they are."""
+        on = bool(on)
+        p = self.project
+        if on == p.fit_text:
+            self.sync_fit()
+            return
+        self.view.end_inline(False)
+        self.touch()
+        p.fit_text = on
+        model.FIT_ALL = on
+        changed = 0
+        for d in p.diagrams:
+            for s in d.shapes:
+                if on:
+                    w, h = s.w, s.h
+                    s.fit()
+                    if (s.w, s.h) != (w, h):
+                        if s.free is None:
+                            s.free = [w, h]
+                        changed += 1
+                elif s.free is not None:
+                    fw, fh = s.fitted(*s.free)
+                    if (s.w, s.h) == (fw, fh):          # still exactly as the switch left it
+                        s.w, s.h = s.free
+                        changed += 1
+                    s.free = None
+                    s.manual = s.cuts_text()
+        self.sync_fit()
+        self.view.redraw()
+        self.props.show()
+        self.edit_finished()
+        if on:
+            self.set_status("Fit to text is ON: %s." % (
+                "%d element(s) were enlarged so all their text shows" % changed
+                if changed else "all text already fits"))
+        else:
+            self.set_status("Fit to text is OFF: %s." % (
+                "%d element(s) went back to the size they had" % changed
+                if changed else "you can make elements smaller than their text"))
+
     def toggle_panel(self, which):
         m = self.main
         if which == "left":
@@ -851,6 +924,7 @@ class App:
 
     def load(self, project, path):
         self.project = project
+        self.sync_fit()
         if not project.diagrams:
             project.diagrams.append(Diagram("class", "Class diagram 1"))
         self.path = path

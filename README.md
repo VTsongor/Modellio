@@ -47,7 +47,7 @@ force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python m
 | Lecture topic | In UML Studio |
 |---|---|
 | Class: `[vis] name : type [mult] = default`, static (underlined), abstract (italic), `+ - # ~` | attribute / operation lists and the quick-add line; visibility, static, abstract, read-only checkboxes |
-| Generate getter / setter | *Add getter and setter* button under the attribute list |
+| Generate getter / setter | *Add getter and setter* button under the attribute list. If you later change the attribute's type, `getX` and `setX` get the new type too (unless you edited them yourself). A read-only or static attribute gets no setter; if one exists anyway you are warned, nothing is deleted for you |
 | Multiplicity `1`, `0..1`, `*`, `1..*`, `m..n` | editable drop-downs on both link ends |
 | Association roles, role visibility, navigability, qualifier, self-association | Properties > *Ends* (role, `+ - # ~`, arrow, qualifier box on the end) |
 | Sequence: create / destroy message, execution specification, combined fragments with guards | *Create* / *Destroy* links, activation bar, fragment with operands; drag the dotted divider to resize operands |
@@ -74,6 +74,9 @@ normal size). It is always drawn on a white page in the light theme, whatever th
   a class whose name was typed longer than the box) is enlarged in the exported picture, using the
   same fitting the editor does when you type. Nothing is ever made smaller, and the diagram in the
   editor is not changed. The status bar says how many elements were enlarged.
+* **The one exception is an element you cut short on purpose** while *Fit elements to their text*
+  is off (see below): it is exported the way it looks on screen. Switch the option on first if you
+  want everything in full.
 * Needs a TrueType font on the computer: Segoe UI (or Arial) on Windows, DejaVu Sans / Liberation /
   Noto on Linux. If none can be found the program says so instead of writing a broken file.
 
@@ -100,7 +103,16 @@ drawn with whatever font the program that opens it has).
   properties panel. View menu hides/shows them.
 * **Model explorer** (left): all diagrams and elements, with a filter box. Click an element to jump
   to it. Right-click a diagram to rename / duplicate / delete.
-* Align / distribute (toolbar), smart alignment guides while moving (hold Alt to disable),
+* **Fit elements to their text** (toolbar button next to the grid / snap buttons, or View menu).
+  *Off* (the default): you can drag an element - a class, for example - smaller than its text. The
+  text that no longer fits is left out: a too-long line ends with "...", rows below the bottom edge
+  are not drawn. The element keeps that size when you edit it, and a class gets all eight resize
+  handles. An element you did not cut by hand still grows by itself when you add text.
+  *On*: every element in the project grows until all its text shows, and cannot be made smaller
+  than its text. Switching it *off* again puts back exactly the sizes the elements had before
+  (an element you resized yourself while it was on keeps the size you gave it). The switch is
+  saved with the project and is part of undo / redo; PNG and SVG export follow it.
+* Align / distribute (Properties panel, as soon as two or more elements are selected), smart alignment guides while moving (hold Alt to disable),
   grid and snapping, copy / cut / paste / duplicate, undo / redo, zoom, pan, dark theme (the default; View > Switch light / dark theme),
   PNG and SVG export of the current diagram, Java and XMI export of the class diagrams.
 

@@ -209,15 +209,23 @@ class ListEditor(tk.Frame):
             "hint": str}
     field types: entry, combo (options=[(value, label)]), editable (values=[...]),
     type, check, list
+
+    Optional callbacks (used to keep related things in step with the list):
+      on_field(item, key, old, new)  after one field of an item was edited
+      on_any()                       after any change: field edit, add, remove, move
+      note(item) -> str              a warning shown under the form of the selected item
     """
 
-    def __init__(self, parent, app, items, spec, height=5, tag="li"):
+    def __init__(self, parent, app, items, spec, height=5, tag="li",
+                 on_field=None, on_any=None, note=None):
         c = theme.C
         super().__init__(parent, bg=c["panel"])
         self.app, self.items, self.spec = app, items, spec
         self.sel = None
         self.loading = False
         self.tag = tag
+        self.on_field, self.on_any, self.note = on_field, on_any, note
+        self.note_label = None
         root = parent.winfo_toplevel()
 
         if spec.get("parse"):
@@ -278,6 +286,7 @@ class ListEditor(tk.Frame):
         self.reload()
         self.build_form()
         self.app.content_changed()
+        self._any()
 
     def quick_add(self, _=None):
         text = self.quick.get().strip()
@@ -294,6 +303,7 @@ class ListEditor(tk.Frame):
         self.reload()
         self.build_form()
         self.app.content_changed()
+        self._any()
 
     def remove(self):
         if self.sel is None:
@@ -304,6 +314,7 @@ class ListEditor(tk.Frame):
         self.reload()
         self.build_form()
         self.app.content_changed()
+        self._any()
 
     def move(self, delta):
         i = self.sel
@@ -314,6 +325,7 @@ class ListEditor(tk.Frame):
         self.sel = i + delta
         self.reload()
         self.app.content_changed()
+        self._any()
 
     # ---- form of the selected item ----
     def build_form(self):
@@ -370,14 +382,52 @@ class ListEditor(tk.Frame):
                     var.trace_add("write", lambda *a, v=var, k=key, i=item: self._set(i, k, v.get()))
                 w.grid(row=r, column=1, sticky="ew", pady=2)
                 r += 1
+        self.note_label = None
+        if self.note:
+            self.note_label = tk.Label(self.form, text="", bg=c["panel"], fg=c["danger"],
+                                       anchor="w", justify="left", wraplength=theme.px(240))
+            self.note_label.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+            r += 1
+            self.update_note()
         self.loading = False
+
+    def update_note(self):
+        """Show (or hide) the warning for the selected item."""
+        lab = self.note_label
+        if lab is None or self.sel is None or self.sel >= len(self.items):
+            return
+        try:
+            text = self.note(self.items[self.sel])
+            if text:
+                lab.configure(text="\u26a0 " + text)
+                lab.grid()
+            else:
+                lab.configure(text="")
+                lab.grid_remove()
+        except tk.TclError:
+            pass                      # the form was rebuilt while we were updating
+
+    def refresh(self):
+        """Redraw the list and the form after the items were changed from outside."""
+        self.reload()
+        if self.sel is not None:
+            self.build_form()
+
+    def _any(self):
+        if self.on_any:
+            self.on_any()
 
     def _set(self, item, key, value):
         if self.loading or item.get(key) == value:
             return
+        old = item.get(key)
         self.app.touch((self.tag, id(item), key))
         item[key] = value
         for i, it in enumerate(self.items):
             if it is item and self.tree.exists(str(i)):
                 self.tree.item(str(i), text="  " + self.spec["display"](item))
+        if self.on_field:
+            self.on_field(item, key, old, value)
+        self.update_note()
         self.app.content_changed()
+        self._any()

@@ -565,6 +565,7 @@ class CanvasView(tk.Frame):
             ny = min(my, bottom - small)
             nh = bottom - ny
         s.x, s.y, s.w, s.h = max(0, nx), max(0, ny), nw, nh
+        s.sized_by_hand()                  # smaller than its text? then keep it that way
         self.redraw()
         self.app.geometry_changed(s)
 
@@ -910,54 +911,76 @@ class CanvasView(tk.Frame):
         d.shapes = (d.shapes + shapes) if front else (shapes + d.shapes)
         self.redraw()
 
+    ALIGN_HINT = "Align needs two or more elements selected (links do not count) - Shift+click them, or drag a box around them."
+    SPACE_HINT = "Spacing needs three or more elements selected."
+
     def align(self, mode):
-        shapes = [s for s in self.shapes_selected()]
+        """Align the selected elements, or space them evenly. Returns True if anything was done.
+        A container takes its contents along, and pins / entry / exit points stay on their
+        element, exactly as when dragging."""
+        shapes = self.shapes_selected()
         if len(shapes) < 2:
-            return
-        self.app.touch()
+            self.app.set_status(self.ALIGN_HINT)
+            return False
+        if mode in ("hdist", "vdist") and len(shapes) < 3:
+            self.app.set_status(self.SPACE_HINT)
+            return False
+        target = {}
         if mode == "left":
             v = min(s.x for s in shapes)
-            for s in shapes:
-                s.x = v
+            target = {s: (v, s.y) for s in shapes}
         elif mode == "right":
             v = max(s.x + s.w for s in shapes)
-            for s in shapes:
-                s.x = v - s.w
+            target = {s: (v - s.w, s.y) for s in shapes}
         elif mode == "hcenter":
             v = (min(s.x for s in shapes) + max(s.x + s.w for s in shapes)) / 2
-            for s in shapes:
-                s.x = v - s.w / 2
+            target = {s: (v - s.w / 2, s.y) for s in shapes}
         elif mode == "top":
             v = min(s.y for s in shapes)
-            for s in shapes:
-                s.y = v
+            target = {s: (s.x, v) for s in shapes}
         elif mode == "bottom":
             v = max(s.y + s.h for s in shapes)
-            for s in shapes:
-                s.y = v - s.h
+            target = {s: (s.x, v - s.h) for s in shapes}
         elif mode == "vcenter":
             v = (min(s.y for s in shapes) + max(s.y + s.h for s in shapes)) / 2
-            for s in shapes:
-                s.y = v - s.h / 2
-        elif mode in ("hdist", "vdist") and len(shapes) > 2:
+            target = {s: (s.x, v - s.h / 2) for s in shapes}
+        elif mode in ("hdist", "vdist"):
             horiz = mode == "hdist"
-            shapes.sort(key=lambda s: s.x if horiz else s.y)
-            first, last = shapes[0], shapes[-1]
+            order = sorted(shapes, key=lambda s: s.x if horiz else s.y)
+            first, last = order[0], order[-1]
             total = (last.x + last.w - first.x) if horiz else (last.y + last.h - first.y)
-            sizes = sum((s.w if horiz else s.h) for s in shapes)
-            gap = (total - sizes) / (len(shapes) - 1)
-            pos = (first.x if horiz else first.y)
-            for s in shapes:
-                if horiz:
-                    s.x = pos
-                    pos += s.w + gap
-                else:
-                    s.y = pos
-                    pos += s.h + gap
+            sizes = sum((s.w if horiz else s.h) for s in order)
+            gap = (total - sizes) / (len(order) - 1)
+            pos = first.x if horiz else first.y
+            for s in order:
+                target[s] = (pos, s.y) if horiz else (s.x, pos)
+                pos += (s.w if horiz else s.h) + gap
+        d = self.diagram
+        picked = set(shapes)
+        groups = []                       # (leader, [leader + followers], dx, dy)
         for s in shapes:
-            s.x, s.y = max(0, s.x), max(0, s.y)
+            group = [s]
+            kids = d.children_of(s) if SHAPE_KINDS[s.kind].get("container") else d.attached(s)
+            group += [k for k in kids if k not in picked and k not in group]
+            dx, dy = target[s][0] - s.x, target[s][1] - s.y
+            dx = max(dx, -min(m.x for m in group))          # never off the left / top edge
+            dy = max(dy, -min(m.y for m in group))
+            groups.append((group, dx, dy))
+        if all(abs(dx) < 1e-6 and abs(dy) < 1e-6 for _, dx, dy in groups):
+            self.app.set_status("Already aligned.")
+            return False
+        self.app.touch()
+        for group, dx, dy in groups:
+            ids = {m.id for m in group}
+            for m in group:
+                m.x += dx
+                m.y += dy
+            for l in d.links:
+                if l.bends and l.src in ids and l.dst in ids:
+                    l.bends = [[bx + dx, by + dy] for bx, by in l.bends]
         self.redraw()
         self.app.edit_finished()
+        return True
 
     # -------------------------------------------------------- context menu
     def on_context(self, ev):

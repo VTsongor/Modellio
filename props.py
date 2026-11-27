@@ -197,12 +197,25 @@ class PropertiesPanel(tk.Frame):
     def _setter(self, obj, attr):
         return lambda v: self.app.set_attr(obj, attr, v)
 
+    def refresh_ops(self):
+        """The operations were changed from outside the Operations list: redraw that list."""
+        ed = getattr(self, "_ops_editor", None)
+        if ed is not None and ed.winfo_exists():
+            ed.refresh()
+
+    def refresh_attr_note(self):
+        """The operations changed: a setter warning on the attribute form may have to appear or go."""
+        ed = getattr(self, "_attr_editor", None)
+        if ed is not None and ed.winfo_exists():
+            ed.update_note()
+
     def show(self):
         view = self.app.view
         sel = view.selection
         self.scroll.clear()
         self._imgs = []
         self.spins = None
+        self._attr_editor = self._ops_editor = None
         if not sel:
             self._diagram()
         elif len(sel) > 1:
@@ -236,6 +249,8 @@ class PropertiesPanel(tk.Frame):
                      "Pick an element in the palette, then click the canvas "
                      "(or drag to size it).\nDrag from one element to another to "
                      "connect them.\nDouble-click an element to rename it.\n"
+                     "Select several elements (Shift+click, or drag a box around them) "
+                     "to align and space them here.\n"
                      "Ctrl + mouse wheel zooms, middle mouse button pans.")).pack(fill="x")
 
     # ---- several elements ----
@@ -246,17 +261,28 @@ class PropertiesPanel(tk.Frame):
         body = self._section("Arrange")
         grid = tk.Frame(body, bg=theme.C["panel"])
         grid.pack(fill="x")
+        n = len(shapes)
         for i, (label, mode) in enumerate((("Left", "left"), ("Center", "hcenter"),
                                            ("Right", "right"), ("Top", "top"),
                                            ("Middle", "vcenter"), ("Bottom", "bottom"),
                                            ("Space horizontally", "hdist"),
                                            ("Space vertically", "vdist"))):
-            ttk.Button(grid, text=label, style="Mini.TButton",
-                       command=lambda m=mode: app.view.align(m)).grid(
-                row=i // 3 if i < 6 else 2 + (i - 6), column=i % 3 if i < 6 else 0,
-                columnspan=1 if i < 6 else 3, sticky="ew", padx=2, pady=2)
+            b = ttk.Button(grid, text=label, style="Mini.TButton",
+                           command=lambda m=mode: app.view.align(m))
+            b.grid(row=i // 3 if i < 6 else 2 + (i - 6), column=i % 3 if i < 6 else 0,
+                   columnspan=1 if i < 6 else 3, sticky="ew", padx=2, pady=2)
+            if n < (3 if mode in ("hdist", "vdist") else 2):
+                b.state(["disabled"])
         for c_ in range(3):
             grid.columnconfigure(c_, weight=1)
+        hint = None
+        if n < 2:
+            hint = app.view.ALIGN_HINT
+        elif n == 2:
+            hint = "Spacing needs three or more elements; with two, use Left / Center / Top ... to line them up."
+        if hint:
+            tk.Label(body, text=hint, bg=theme.C["panel"], fg=theme.C["muted"], justify="left",
+                     anchor="w", wraplength=theme.px(230)).pack(fill="x", pady=(6, 0))
         if shapes:
             body = self._section("Appearance")
             f = Form(body, app)
@@ -313,13 +339,19 @@ class PropertiesPanel(tk.Frame):
 
         if k in ("class", "datatype"):
             body = self._section("Attributes")
-            ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr")
+            ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr",
+                            on_field=lambda it, k, o, n: app.attr_changed(s, it, k, o, n),
+                            note=lambda it: model.setter_warning(s, it))
             ed.pack(fill="x")
+            self._attr_editor = ed
             ttk.Button(body, text="Add getter and setter", style="Mini.TButton",
                        command=lambda: app.add_accessors(s, ed.sel)).pack(anchor="w", pady=(6, 0))
         if k in ("class", "interface", "datatype"):
             body = self._section("Operations")
-            ListEditor(body, app, s.ops, OP_SPEC, tag="op").pack(fill="x")
+            ed = ListEditor(body, app, s.ops, OP_SPEC, tag="op",
+                            on_any=self.refresh_attr_note)
+            ed.pack(fill="x")
+            self._ops_editor = ed
         if k == "enum":
             body = self._section("Literals")
             ListEditor(body, app, s.literals, LITERAL_SPEC, tag="lit").pack(fill="x")

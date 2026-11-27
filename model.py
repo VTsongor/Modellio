@@ -10,6 +10,7 @@ import re
 
 LINE_H = 17                                  # set by the app from the font
 MEASURE = lambda text, bold=False: len(text) * 7   # replaced by the app
+FIT_ALL = False      # the "fit elements to their text" switch (the app copies Project.fit_text here)
 
 PRIMITIVES = ["int", "long", "short", "byte", "float", "double", "boolean",
               "char", "String", "Date", "Object", "void"]
@@ -168,6 +169,8 @@ SHAPE_PROPS = {
     "operands": [{"guard": ""}], "entry": "", "doact": "", "exit": "",
     "fill": None, "line": None, "show_attrs": True, "show_ops": True,
     "regions": 1, "ext_points": [],
+    "manual": False,     # made smaller than its text by hand: keep that size (switch off)
+    "free": None,        # [w, h] the element had before the switch fitted it (to go back)
 }
 LINK_PROPS = {
     "label": None, "args": "", "guard": "", "action": "",
@@ -263,6 +266,91 @@ def parse_attr(text):
             "readonly": False}
 
 
+# ---- getters and setters of an attribute ------------------------------------------------------
+# "Add getter and setter" writes getX() and setX(value) into the class. These helpers find
+# those two operations again later, so a change of the attribute's type can be carried over.
+# Nothing is stored for this: an operation counts as an accessor when its name and its type
+# still look the way the generated one does, so it works on old files and after undo as well.
+
+def accessor_names(a):
+    cap = a["name"][:1].upper() + a["name"][1:]
+    return "get" + cap, "set" + cap
+
+
+def getter_type(type_):
+    """The return type written into a generated getter."""
+    return type_ or "void"
+
+
+def setter_type(type_):
+    """The type of the 'value' parameter written into a generated setter."""
+    return type_ or "int"
+
+
+def make_getter(a):
+    return {"vis": "+", "name": accessor_names(a)[0], "params": [], "ret": getter_type(a["type"]),
+            "static": bool(a.get("static")), "abstract": False}
+
+
+def make_setter(a):
+    return {"vis": "+", "name": accessor_names(a)[1],
+            "params": [{"name": "value", "type": setter_type(a["type"]), "default": ""}],
+            "ret": "void", "static": bool(a.get("static")), "abstract": False}
+
+
+def find_getter(s, a, type_=None):
+    """The getter of attribute a in shape s (if type_ is given: only one that returns it)."""
+    if not a["name"]:
+        return None
+    name = accessor_names(a)[0]
+    for o in s.ops:
+        if o["name"] == name and not o["params"] and (type_ is None or o["ret"] == getter_type(type_)):
+            return o
+    return None
+
+
+def find_setter(s, a, type_=None):
+    if not a["name"]:
+        return None
+    name = accessor_names(a)[1]
+    for o in s.ops:
+        if (o["name"] == name and len(o["params"]) == 1
+                and (type_ is None or o["params"][0]["type"] == setter_type(type_))):
+            return o
+    return None
+
+
+def retype_accessors(s, a, old_type, new_type):
+    """Carry a type change of attribute a over to its getter and setter.
+
+    Only operations that still look generated (right name, right old type) are touched;
+    one the user changed by hand is left alone. Returns the names of the changed operations.
+    """
+    changed = []
+    g = find_getter(s, a, old_type)
+    if g is not None and g["ret"] != getter_type(new_type):
+        g["ret"] = getter_type(new_type)
+        changed.append(g["name"])
+    st = find_setter(s, a, old_type)
+    if st is not None and st["params"][0]["type"] != setter_type(new_type):
+        st["params"][0]["type"] = setter_type(new_type)
+        changed.append(st["name"])
+    return changed
+
+
+def setter_warning(s, a):
+    """Text warning that a read-only / static attribute has a setter, or '' if it is fine."""
+    why = [w for w, on in (("read-only", a.get("readonly")), ("static", a.get("static"))) if on]
+    if not why:
+        return ""
+    st = find_setter(s, a)
+    if st is None:
+        return ""
+    return ("A %s attribute should have no setter, but %s() exists. It was left in place - "
+            "delete it from the Operations list if you do not want it."
+            % (" and ".join(why), st["name"]))
+
+
 def parse_param(text):
     m = re.match(r"^\s*(\w+)\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+?))?\s*$", text)
     if not m:
@@ -343,7 +431,7 @@ def state_lines(s):
 
 # ---------------------------------------------------------------------------
 class Shape:
-    def __init__(self, sid, kind, x, y, w=None, h=None, **props):
+    def __init__(self, sid, kind, x, y, w=None, h=None, fit=True, **props):
         info = SHAPE_KINDS[kind]
         self.id = sid
         self.kind = kind
@@ -357,7 +445,8 @@ class Shape:
             self.name = info["name"]
         if kind == "note" and "doc" not in props:
             self.doc = "Note"
-        self.fit()
+        if fit:
+            self.fit()
 
     @property
     def cx(self):
@@ -367,41 +456,70 @@ class Shape:
     def cy(self):
         return self.y + self.h / 2
 
-    def fit(self):
-        """Grow the shape so that its text fits."""
+    def fit_need(self):
+        """The size this element needs to show all of its text: (width, height, height_is_exact).
+        A width or height of None means that this kind of element has no such need."""
+        nw = nh = None
+        exact = False
         if self.kind in CLASS_LIKE:
             head, stereo, secs = class_layout(self)
-            self.h = head + sum(sec["h"] for sec in secs)
+            nh, exact = head + sum(sec["h"] for sec in secs), True
             need = [110, MEASURE(self.name, True) + 28]
             if stereo:
                 need.append(MEASURE("«%s»" % stereo) + 24)
             for sec in secs:
                 need += [MEASURE(t) + 20 for t, _ in sec["rows"]]
-            self.w = max(self.w, max(need))
+            nw = max(need)
         elif self.kind == "state":
             lines = state_lines(self)
             if lines:
-                self.h = max(self.h, 34 + LINE_H * len(lines) + 8)
-                self.w = max(self.w, max(MEASURE(t) for t in lines) + 24)
+                nh = 34 + LINE_H * len(lines) + 8
+                nw = max(MEASURE(t) for t in lines) + 24
         elif self.kind == "lifeline":
-            self.w = max(self.w, MEASURE(self.display_name(), True) + 24)
+            nw = MEASURE(self.display_name(), True) + 24
         elif self.kind == "composite":
             lines = state_lines(self)
-            need = [MEASURE(self.name, True) + 40] + [MEASURE(t) + 40 for t in lines]
-            self.w = max(self.w, max(need))
-            self.h = max(self.h, self.title_band()[1] + 40 * max(1, self.regions))
+            nw = max([MEASURE(self.name, True) + 40] + [MEASURE(t) + 40 for t in lines])
+            nh = self.title_band()[1] + 40 * max(1, self.regions)
         elif self.kind == "submachine":
-            self.w = max(self.w, MEASURE(self.display_name(), True) + 56)
+            nw = MEASURE(self.display_name(), True) + 56
         elif self.kind == "object":
-            self.w = max(self.w, MEASURE(self.display_name(), True) + 24)
+            nw = MEASURE(self.display_name(), True) + 24
         elif self.kind in ("acceptevent", "sendsignal", "callactivity"):
-            self.w = max(self.w, MEASURE(self.name, True) + 50)
+            nw = MEASURE(self.name, True) + 50
         elif self.kind == "usecase" and self.ext_points:
             rows = ["extension points"] + [e["name"] for e in self.ext_points]
-            self.h = max(self.h, LINE_H * (len(rows) + 1) + 40)
-            self.w = max(self.w, max(MEASURE(r) for r in rows + [self.name]) + 56)
+            nh = LINE_H * (len(rows) + 1) + 40
+            nw = max(MEASURE(r) for r in rows + [self.name]) + 56
         elif self.kind == "actor" and self.stereo.strip():
-            self.h = max(self.h, 118)
+            nh = 118
+        return nw, nh, exact
+
+    def fitted(self, w, h):
+        """The size (w, h) would become if it were fitted to the text."""
+        nw, nh, exact = self.fit_need()
+        if nw is not None:
+            w = max(w, nw)
+        if nh is not None:
+            h = nh if exact else max(h, nh)
+        return w, h
+
+    def fit(self):
+        """Grow the shape so that its text fits - unless it was made smaller by hand and the
+        'fit elements to their text' switch is off."""
+        if self.manual and not FIT_ALL:
+            return
+        self.w, self.h = self.fitted(self.w, self.h)
+
+    def cuts_text(self):
+        """True if the current size is too small for the text."""
+        nw, nh, _ = self.fit_need()
+        return (nw is not None and self.w < nw) or (nh is not None and self.h < nh)
+
+    def sized_by_hand(self):
+        """Call after the user resized the element: remember whether it now cuts its text."""
+        if not FIT_ALL:
+            self.manual = self.cuts_text()
 
     def display_name(self):
         if self.kind in ("lifeline", "submachine", "object") and self.typ:
@@ -462,7 +580,7 @@ class Shape:
         x, y, w, h = self.x, self.y, self.w, self.h
         if SHAPE_KINDS[self.kind].get("fixed"):
             return {}
-        if self.kind in CLASS_LIKE:           # height comes from the text
+        if self.kind in CLASS_LIKE and FIT_ALL:    # fitted to the text: only the width is free
             return {"w": (x, y + h / 2), "e": (x + w, y + h / 2)}
         return {"nw": (x, y), "n": (x + w / 2, y), "ne": (x + w, y),
                 "e": (x + w, y + h / 2), "se": (x + w, y + h),
@@ -478,7 +596,7 @@ class Shape:
     @staticmethod
     def from_dict(d):
         props = {k: d[k] for k in SHAPE_PROPS if k in d}
-        return Shape(d["id"], d["kind"], d["x"], d["y"], d["w"], d["h"], **props)
+        return Shape(d["id"], d["kind"], d["x"], d["y"], d["w"], d["h"], fit=False, **props)
 
 
 class Link:
@@ -809,6 +927,7 @@ class Project:
         self.name = name
         self.diagrams = []
         self.types = []           # data types defined by the user
+        self.fit_text = False     # the "fit elements to their text" switch
 
     def type_names(self):
         """Every type that can be chosen for an attribute / parameter."""
@@ -822,13 +941,14 @@ class Project:
 
     def to_dict(self):
         return {"format": "uml-editor", "version": 2, "name": self.name,
-                "types": list(self.types),
+                "types": list(self.types), "fit_text": self.fit_text,
                 "diagrams": [d.to_dict() for d in self.diagrams]}
 
     @staticmethod
     def from_dict(data):
         p = Project(data.get("name", "Untitled project"))
         p.types = list(data.get("types", []))
+        p.fit_text = bool(data.get("fit_text", False))
         p.diagrams = [Diagram.from_dict(d) for d in data["diagrams"]]
         if not p.diagrams:
             raise ValueError("the file contains no diagrams")
