@@ -12,9 +12,7 @@ from panels import panel_header
 from widgets import ListEditor, ScrollFrame, Section
 
 VIS_OPTIONS = [(v, "%s  %s" % (v, name)) for v, name in VISIBILITY]
-MULTIPLICITIES = ["1", "0..1", "*", "0..*", "1..*", "2", "0..5", "n..m"]
-LINK_STEREOTYPES = ["", "use", "create", "destroy", "instantiate", "import", "access",
-                    "call", "derive", "refine", "trace"]
+MULTIPLICITIES = ["1", "0..1", "*", "0..*", "1..*"]
 ACTOR_STEREOTYPES = ["", "primary", "secondary"]
 
 PARAM_SPEC = {
@@ -403,9 +401,6 @@ class PropertiesPanel(tk.Frame):
             f.entry("Condition", l.guard, self._setter(l, "guard"))
         elif k in END_KINDS or k in ("generalization", "realization", "dependency"):
             f.entry("Name", l.label, self._setter(l, "label"))
-            if d.dtype == "class":
-                f.combo("Stereotype", l.stereo, LINK_STEREOTYPES, self._setter(l, "stereo"),
-                        editable=True)
         if k not in ("notelink", "include", "extend", "transition", "flow", "sync", "async",
                      "return", "create", "destroy", "objectflow", "exception"):
             f.text("Documentation", l.doc, self._setter(l, "doc"), height=2)

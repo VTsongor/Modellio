@@ -16,8 +16,7 @@ PRIMITIVES = ["int", "long", "short", "byte", "float", "double", "boolean",
 VISIBILITY = [("+", "public"), ("-", "private"), ("#", "protected"),
               ("~", "package")]
 CLASS_LIKE = ("class", "interface", "enum", "datatype")
-FRAGMENT_OPERATORS = ["alt", "opt", "loop", "par", "break", "critical",
-                      "neg", "assert", "seq", "strict", "ref"]
+FRAGMENT_OPERATORS = ["alt", "opt", "loop", "par"]      # the ones taught (EA03 p.40)
 
 # ---------------------------------------------------------------------------
 # Element kinds.  geom: how a link leaves the shape.  container: drawn at the
@@ -174,7 +173,7 @@ LINK_PROPS = {
     "label": None, "args": "", "guard": "", "action": "",
     "src_label": "", "dst_label": "", "src_role": "", "dst_role": "",
     "nav": "none", "doc": "", "bends": [], "y": 0, "line": None,
-    "src_vis": "", "dst_vis": "", "src_qual": "", "dst_qual": "", "stereo": "",
+    "src_vis": "", "dst_vis": "", "src_qual": "", "dst_qual": "",
 }
 
 
@@ -526,10 +525,7 @@ def link_text(l):
         return "«extend»" + ("\n" + l.label if l.label else "") + ("\n" + guard if guard else "")
     if k in ("flow", "return", "objectflow"):
         return ((guard + " ") if guard else "") + l.label
-    t = l.label
-    if l.stereo.strip():
-        t = "«%s»" % l.stereo.strip() + ("\n" + t if t else "")
-    return t
+    return l.label
 
 
 def link_heads(l):

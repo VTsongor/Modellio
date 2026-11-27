@@ -276,7 +276,7 @@ def xmi(project):
             assoc_xml.append(
                 '    <packagedElement xmi:type="uml:Dependency" xmi:id="%s" name=%s '
                 'client="%s" supplier="%s"/>' % (
-                    sid("dep", l.id), quoteattr(l.stereo or l.label or ""), sid("c", a.name),
+                    sid("dep", l.id), quoteattr(l.label or ""), sid("c", a.name),
                     sid("c", b.name)))
         elif l.kind in ("association", "aggregation", "composition"):
             e1, e2 = sid("e", "%d.src" % l.id), sid("e", "%d.dst" % l.id)

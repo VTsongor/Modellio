@@ -5,9 +5,9 @@ It covers the five diagram types of the course, with the notation taught in lect
 
 | Diagram | Elements | Links |
 |---|---|---|
-| Class | class (abstract, static members, stereotype), interface, enumeration, data type | association (roles, multiplicity, navigability, role visibility, qualifier, self-loop), aggregation, composition, generalization, realization, dependency (stereotype `use` / `create` / `destroy` / own) |
+| Class | class (abstract, static members, stereotype), interface, enumeration, data type | association (roles, multiplicity, navigability, role visibility, qualifier, self-loop), aggregation, composition, generalization, realization, dependency |
 | Use case | actor (primary / secondary, stereotype), use case (with extension points), system boundary | association, include, extend (extension point + condition), generalization |
-| Sequence | lifeline (`name : Type`), execution specification, combined fragment alt / opt / loop / par / ... (draggable operand dividers) | synchronous, asynchronous, return, self message, **create** (to the lifeline head), **destroy** (ends in an X) |
+| Sequence | lifeline (`name : Type`), execution specification, combined fragment alt / opt / loop / par (draggable operand dividers) | synchronous, asynchronous, return, self message, **create** (to the lifeline head), **destroy** (ends in an X) |
 | Activity | initial, action, **call activity**, **accept event**, **time event**, **send signal**, decision/merge, fork/join, **object node**, **pin**, final, flow final, **partition (swimlane)**, **interruptible region** | control flow (guard), **object flow**, **exception flow** (zigzag) |
 | State machine | initial, state (entry / do / exit, internal activities), **composite state with regions**, **submachine state**, decision, fork/join, **history H / H\***, **entry / exit points**, final, **terminate** | transition (event [guard] / action) |
 
@@ -50,7 +50,6 @@ force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python m
 | Generate getter / setter | *Add getter and setter* button under the attribute list |
 | Multiplicity `1`, `0..1`, `*`, `1..*`, `m..n` | editable drop-downs on both link ends |
 | Association roles, role visibility, navigability, qualifier, self-association | Properties > *Ends* (role, `+ - # ~`, arrow, qualifier box on the end) |
-| Dependency stereotypes `use`, `create`, `destroy` | *Stereotype* drop-down on a dependency |
 | Sequence: create / destroy message, execution specification, combined fragments with guards | *Create* / *Destroy* links, activation bar, fragment with operands; drag the dotted divider to resize operands |
 | Activity: call activity, accept event, time event, send signal, object nodes, pins, partitions, interruptible region, exception | palette groups *Nodes*, *Events and signals*, *Objects*, *Partitions and regions* |
 | State machine: composite states with 1-4 regions, submachine, history, entry / exit points, terminate | palette groups *States*, *Pseudo-states*, *Entry and exit points*; set *Regions* (1-4) in Properties; points snap onto the border and move with their state |
