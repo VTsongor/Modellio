@@ -88,6 +88,232 @@ class IconButton(tk.Label):
         self._paint(False)
 
 
+class TypeBox(tk.Frame):
+    """A box for choosing a type: you can type in it, and a drop-down list helps.
+
+    * The list shows the types that start with what is typed (all of them for the arrow button).
+    * Up / Down move in the list, Enter or a click takes the highlighted type.
+    * Only an existing type is accepted - a primitive type, a data type of the project or a class,
+      interface, enumeration or data type drawn in any diagram (project.type_names()). What was
+      typed is checked when you press Enter or leave the box: if it is not an existing type
+      the box is emptied and the status bar says so. Upper / lower case is corrected.
+    The popup is a separate borderless window, so the text box keeps the keyboard focus."""
+
+    _open_box = None
+    _bound = False
+
+    def __init__(self, parent, app, value, on_commit, width=12):
+        c = theme.C
+        super().__init__(parent, bg=c["panel"])
+        self.app, self.on_commit = app, on_commit
+        self.value = value or ""              # the accepted value
+        self.var = tk.StringVar(value=self.value)
+        self.pop = self.lb = None
+        self._quiet = False                   # True while the text is set by the program
+        self._dead = False
+        self.entry = ttk.Entry(self, textvariable=self.var, width=width)
+        self.entry.pack(side="left", fill="x", expand=True)
+        self.arrow = IconButton(self, "down", self.toggle_all, "Show all types", size=12, pad=4,
+                                bg=c["panel"])
+        self.arrow.pack(side="left", padx=(2, 0))
+        self.var.trace_add("write", self._typed)
+        e = self.entry
+        e.bind("<Down>", lambda ev: self._arrow_key(1))
+        e.bind("<Up>", lambda ev: self._arrow_key(-1))
+        e.bind("<Return>", self._enter)
+        e.bind("<KP_Enter>", self._enter)
+        e.bind("<Escape>", self._escape)
+        e.bind("<FocusOut>", lambda ev: self.commit())
+        self.bind("<Destroy>", self._destroyed)
+        if not TypeBox._bound:                # one handler for the whole program
+            TypeBox._bound = True
+            self.winfo_toplevel().bind_all("<Button-1>", TypeBox._click_anywhere, add="+")
+
+    # ---- the list of types ----
+    def types(self):
+        return self.app.project.type_names()
+
+    def matches(self, text):
+        t = text.strip().lower()
+        return [n for n in self.types() if n.lower().startswith(t)] if t else self.types()
+
+    def _typed(self, *_):
+        if self._quiet or self._dead:
+            return
+        items = self.matches(self.var.get())
+        if items:
+            self._show(items)
+        else:
+            self._close()
+
+    def toggle_all(self):
+        if self.pop is not None:
+            self._close()
+        else:
+            self.entry.focus_set()
+            items = self.types()
+            self._show(items, current=self.var.get().strip())
+
+    def _show(self, items, current=None):
+        c = theme.C
+        if TypeBox._open_box not in (None, self):
+            TypeBox._open_box._close()
+        TypeBox._open_box = self
+        if self.pop is None:
+            self.pop = tk.Toplevel(self)
+            self.pop.wm_overrideredirect(True)
+            try:
+                self.pop.wm_attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            frame = tk.Frame(self.pop, bg=c["border"], padx=1, pady=1)
+            frame.pack(fill="both", expand=True)
+            self.sb = ttk.Scrollbar(frame, orient="vertical")
+            self.lb = tk.Listbox(frame, activestyle="none", exportselection=False,
+                                 bg=c["entry"], fg=c["text"], bd=0, highlightthickness=0,
+                                 selectbackground=c["accent_soft"], selectforeground=c["text"],
+                                 font="TkDefaultFont", yscrollcommand=self.sb.set)
+            self.sb.configure(command=self.lb.yview)
+            self.lb.pack(side="left", fill="both", expand=True)
+            self.lb.bind("<Button-1>", self._pick_click)
+            self.lb.bind("<Motion>", self._hover)
+            self.sb.bind("<Button-1>", lambda ev: None)
+        self.lb.delete(0, "end")
+        for n in items:
+            self.lb.insert("end", n)
+        rows = min(len(items), 8)
+        self.lb.configure(height=rows)
+        if len(items) > rows:
+            self.sb.pack(side="right", fill="y")
+        else:
+            self.sb.pack_forget()
+        if current in items:
+            i = items.index(current)
+            self.lb.selection_set(i)
+            self.lb.see(i)
+        self.pop.update_idletasks()
+        x = self.entry.winfo_rootx()
+        y = self.entry.winfo_rooty() + self.entry.winfo_height()
+        width = max(self.winfo_width(), 150)
+        height = self.pop.winfo_reqheight()
+        if y + height > self.winfo_screenheight() - 40:        # no room below: open upwards
+            y = self.entry.winfo_rooty() - height
+        self.pop.wm_geometry("%dx%d+%d+%d" % (width, height, x, y))
+        self.pop.lift()
+
+    def _close(self):
+        if TypeBox._open_box is self:
+            TypeBox._open_box = None
+        if self.pop is not None:
+            try:
+                self.pop.destroy()
+            except tk.TclError:
+                pass
+        self.pop = self.lb = None
+
+    def _destroyed(self, ev):
+        if ev.widget is self:
+            self._dead = True
+            self._close()
+
+    @staticmethod
+    def _click_anywhere(ev):
+        box = TypeBox._open_box
+        if box is None or box._dead:
+            return
+        path = str(ev.widget)                 # (a string on Windows for some pop-up windows)
+        if path.startswith(str(box)) or (box.pop is not None and path.startswith(str(box.pop))):
+            return
+        box._close()
+
+    # ---- choosing ----
+    def _hover(self, ev):
+        if self.lb is not None:
+            i = self.lb.nearest(ev.y)
+            self.lb.selection_clear(0, "end")
+            if 0 <= i < self.lb.size():
+                self.lb.selection_set(i)
+
+    def _pick_click(self, ev):
+        if self.lb is None:
+            return "break"
+        i = self.lb.nearest(ev.y)
+        if 0 <= i < self.lb.size():
+            self._take(self.lb.get(i))
+        return "break"                        # do not let the list take the keyboard focus
+
+    def _take(self, name):
+        self._set_text(name)
+        self._close()
+        self.commit()
+        try:
+            self.entry.focus_set()
+            self.entry.icursor("end")
+        except tk.TclError:
+            pass
+
+    def _arrow_key(self, step):
+        if self.pop is None:
+            text = self.var.get().strip()
+            items = self.types() if self.canonical(text) is not None else self.matches(text)
+            if items:
+                self._show(items, current=text)
+            return "break"
+        n = self.lb.size()
+        sel = self.lb.curselection()
+        i = (sel[0] + step) if sel else (0 if step > 0 else n - 1)
+        i = max(0, min(n - 1, i))
+        self.lb.selection_clear(0, "end")
+        self.lb.selection_set(i)
+        self.lb.see(i)
+        return "break"
+
+    def _enter(self, ev=None):
+        if self.pop is not None and self.lb.curselection():
+            self._take(self.lb.get(self.lb.curselection()[0]))
+        else:
+            self.commit()
+        return "break"
+
+    def _escape(self, ev=None):
+        if self.pop is not None:
+            self._close()
+        self._set_text(self.value)
+        return "break"
+
+    # ---- checking what was typed ----
+    def canonical(self, text):
+        return self.app.project.canonical_type(text)
+
+    def _set_text(self, text):
+        self._quiet = True
+        try:
+            self.var.set(text)
+        finally:
+            self._quiet = False
+
+    def commit(self):
+        """Accept the text if it is an existing type, otherwise empty the box."""
+        if self._dead:
+            return
+        text = self.var.get().strip()
+        self._close()
+        if text == self.value:                # nothing was changed (an old value stays as it is)
+            self._set_text(self.value)
+            return
+        canon = self.canonical(text)
+        rejected = canon is None
+        canon = "" if rejected else canon
+        self._set_text(canon)
+        if canon != self.value:
+            self.value = canon
+            self.on_commit(canon)
+        if rejected:                          # said last, so nothing overwrites it
+            self.app.set_status("'%s' is not an existing type, so the type was left empty. "
+                                "Pick one from the list, or create a class with that name first."
+                                % text)
+
+
 class ScrollFrame(tk.Frame):
     """A vertically scrollable frame; put children into .inner."""
 
@@ -213,11 +439,12 @@ class ListEditor(tk.Frame):
     Optional callbacks (used to keep related things in step with the list):
       on_field(item, key, old, new)  after one field of an item was edited
       on_any()                       after any change: field edit, add, remove, move
+      on_add()                       after a row was added (add button or quick add)
       note(item) -> str              a warning shown under the form of the selected item
     """
 
     def __init__(self, parent, app, items, spec, height=5, tag="li",
-                 on_field=None, on_any=None, note=None):
+                 on_field=None, on_any=None, note=None, on_add=None):
         c = theme.C
         super().__init__(parent, bg=c["panel"])
         self.app, self.items, self.spec = app, items, spec
@@ -225,6 +452,7 @@ class ListEditor(tk.Frame):
         self.loading = False
         self.tag = tag
         self.on_field, self.on_any, self.note = on_field, on_any, note
+        self.on_add = on_add
         self.note_label = None
         root = parent.winfo_toplevel()
 
@@ -282,6 +510,7 @@ class ListEditor(tk.Frame):
         self.app.touch()
         item = self.spec["new"](self.items)
         self.items.append(item)
+        self._added()
         self.sel = len(self.items) - 1
         self.reload()
         self.build_form()
@@ -297,8 +526,14 @@ class ListEditor(tk.Frame):
             self.app.set_status("Cannot understand '%s'. %s" % (text, self.spec.get("hint", "")))
             return
         self.app.touch()
+        bad = self._clean_types(item, self.spec)
         self.items.append(item)
+        self._added()
         self.quick.set("")
+        if bad:
+            self.app.set_status("%s: no such type, so the type was left empty. Pick an existing "
+                                "type or create a class with that name first."
+                                % ", ".join("'%s'" % b for b in bad))
         self.sel = len(self.items) - 1
         self.reload()
         self.build_form()
@@ -369,13 +604,9 @@ class ListEditor(tk.Frame):
                     var.set(item.get(key, ""))
                     w = ttk.Combobox(self.form, textvariable=var, width=12, values=f["values"])
                     var.trace_add("write", lambda *a, v=var, k=key, i=item: self._set(i, k, v.get()))
-                elif t == "type":
-                    var.set(item.get(key, ""))
-                    w = ttk.Combobox(self.form, textvariable=var, width=12,
-                                     values=self.app.project.type_names())
-                    w.configure(postcommand=lambda w=w: w.configure(
-                        values=self.app.project.type_names()))
-                    var.trace_add("write", lambda *a, v=var, k=key, i=item: self._set(i, k, v.get()))
+                elif t == "type":          # an existing type only (see TypeBox)
+                    w = TypeBox(self.form, self.app, item.get(key, ""),
+                                lambda v, i=item, k=key: self._set(i, k, v), width=12)
                 else:
                     var.set(item.get(key, ""))
                     w = ttk.Entry(self.form, textvariable=var, width=12)
@@ -416,6 +647,26 @@ class ListEditor(tk.Frame):
     def _any(self):
         if self.on_any:
             self.on_any()
+
+    def _added(self):
+        if self.on_add:
+            self.on_add()
+
+    def _clean_types(self, item, spec):
+        """Empty every type in a quick-added item that is not an existing type; returns them."""
+        bad = []
+        for f in spec["fields"]:
+            if f["type"] == "type":
+                v = item.get(f["key"], "")
+                canon = self.app.project.canonical_type(v)
+                if canon is None:
+                    bad.append(v)
+                    canon = ""
+                item[f["key"]] = canon
+            elif f["type"] == "list":
+                for sub in item.get(f["key"], []):
+                    bad += self._clean_types(sub, f["spec"])
+        return bad
 
     def _set(self, item, key, value):
         if self.loading or item.get(key) == value:

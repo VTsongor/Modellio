@@ -532,8 +532,14 @@ class App:
         self.content_changed()
         self.view.select([s])
 
+    def row_added(self, s):
+        """A row was added to a list of element s: make sure it can be seen."""
+        s.show_new_row()
+        s.fit()
+
     def add_accessors(self, s, idx):
-        """Create the public getX() / setX(value) operations of an attribute."""
+        """Create the public getX() / setX(value) operations of an attribute - both of them.
+        A read-only attribute gets the setter too, but the user is warned."""
         if idx is None or idx >= len(s.attrs):
             self.set_status("Select an attribute in the list first.")
             return
@@ -546,22 +552,22 @@ class App:
         new = []
         if get_name not in have:
             new.append(model.make_getter(a))
-        no_setter = a.get("readonly") or a.get("static")    # a setter would contradict this
-        if set_name not in have and not no_setter:
+        if set_name not in have:
             new.append(model.make_setter(a))
         if not new:
             self.set_status("%s / %s already exist." % (get_name, set_name))
             return
         self.touch()
         s.ops.extend(new)
+        s.show_new_row()
         s.fit()
         self.content_changed()
         self.props.show()
-        text = "Added %s." % " and ".join(o["name"] for o in new)
-        if no_setter and set_name not in have:
-            text += " No %s: the attribute is %s." % (
-                set_name, "read-only" if a.get("readonly") else "static")
-        self.set_status(text)
+        self.set_status("Added %s." % " and ".join(o["name"] for o in new))
+        warning = model.setter_warning(s, a)
+        if warning:
+            self.set_status(warning)
+            messagebox.showwarning("Attribute and setter", warning)
 
     def attr_changed(self, s, a, key, old, new):
         """An attribute was edited in the Properties panel: keep its getter / setter in step."""
@@ -572,7 +578,7 @@ class App:
                 self.props.refresh_ops()
                 self.set_status("%s now use%s the type '%s'." % (
                     " and ".join(names), "s" if len(names) == 1 else "", new or "(none)"))
-        elif key in ("readonly", "static") and new:
+        elif key == "readonly" and new:
             text = model.setter_warning(s, a)
             if text:
                 self.set_status(text)

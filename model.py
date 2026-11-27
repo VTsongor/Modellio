@@ -13,7 +13,8 @@ MEASURE = lambda text, bold=False: len(text) * 7   # replaced by the app
 FIT_ALL = False      # the "fit elements to their text" switch (the app copies Project.fit_text here)
 
 PRIMITIVES = ["int", "long", "short", "byte", "float", "double", "boolean",
-              "char", "String", "Date", "Object", "void"]
+              "char", "String", "Date", "Object", "void",
+              "integer", "bool", "string"]      # the last three are the names the lecture uses
 VISIBILITY = [("+", "public"), ("-", "private"), ("#", "protected"),
               ("~", "package")]
 CLASS_LIKE = ("class", "interface", "enum", "datatype")
@@ -278,13 +279,13 @@ def accessor_names(a):
 
 
 def getter_type(type_):
-    """The return type written into a generated getter."""
-    return type_ or "void"
+    """The return type written into a generated getter: the attribute's type."""
+    return type_ or ""
 
 
 def setter_type(type_):
     """The type of the 'value' parameter written into a generated setter."""
-    return type_ or "int"
+    return type_ or ""
 
 
 def make_getter(a):
@@ -339,16 +340,15 @@ def retype_accessors(s, a, old_type, new_type):
 
 
 def setter_warning(s, a):
-    """Text warning that a read-only / static attribute has a setter, or '' if it is fine."""
-    why = [w for w, on in (("read-only", a.get("readonly")), ("static", a.get("static"))) if on]
-    if not why:
+    """Text warning that a read-only attribute has a setter, or '' if it is fine.
+    (A static attribute may have a static setter, so that is not a problem.)"""
+    if not a.get("readonly"):
         return ""
     st = find_setter(s, a)
     if st is None:
         return ""
-    return ("A %s attribute should have no setter, but %s() exists. It was left in place - "
-            "delete it from the Operations list if you do not want it."
-            % (" and ".join(why), st["name"]))
+    return ("A read-only attribute should have no setter, but %s() exists. It was left in place - "
+            "delete it from the Operations list if you do not want it." % st["name"])
 
 
 def parse_param(text):
@@ -515,6 +515,15 @@ class Shape:
         """True if the current size is too small for the text."""
         nw, nh, _ = self.fit_need()
         return (nw is not None and self.w < nw) or (nh is not None and self.h < nh)
+
+    def show_new_row(self):
+        """Something was added to one of this element's lists (attribute, operation ...): make the
+        element tall enough to show it, even if it was cut shorter. The width is left as it is."""
+        _, nh, _ = self.fit_need()
+        if nh is not None and self.h < nh:
+            self.h = nh
+        if self.manual:                       # still too narrow? then it stays "cut by hand"
+            self.manual = self.cuts_text()
 
     def sized_by_hand(self):
         """Call after the user resized the element: remember whether it now cuts its text."""
@@ -938,6 +947,20 @@ class Project:
                 if s.kind in CLASS_LIKE and s.name and s.name not in names:
                     names.append(s.name)
         return names
+
+    def canonical_type(self, name):
+        """The existing type that 'name' means (upper / lower case ignored), '' for an empty
+        name, or None if there is no such type."""
+        name = (name or "").strip()
+        if not name:
+            return ""
+        names = self.type_names()
+        if name in names:
+            return name
+        lower = {}
+        for n in names:
+            lower.setdefault(n.lower(), n)
+        return lower.get(name.lower())
 
     def to_dict(self):
         return {"format": "uml-editor", "version": 2, "name": self.name,

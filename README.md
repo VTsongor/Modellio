@@ -47,7 +47,7 @@ force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python m
 | Lecture topic | In UML Studio |
 |---|---|
 | Class: `[vis] name : type [mult] = default`, static (underlined), abstract (italic), `+ - # ~` | attribute / operation lists and the quick-add line; visibility, static, abstract, read-only checkboxes |
-| Generate getter / setter | *Add getter and setter* button under the attribute list. If you later change the attribute's type, `getX` and `setX` get the new type too (unless you edited them yourself). A read-only or static attribute gets no setter; if one exists anyway you are warned, nothing is deleted for you |
+| Generate getter / setter | *Add getter and setter* button under the attribute list. If you later change the attribute's type, `getX` and `setX` get the new type too (unless you edited them yourself). The button always creates both; for a read-only attribute a warning tells you the setter should not exist (nothing is deleted for you), a static attribute gets static accessors |
 | Multiplicity `1`, `0..1`, `*`, `1..*`, `m..n` | editable drop-downs on both link ends |
 | Association roles, role visibility, navigability, qualifier, self-association | Properties > *Ends* (role, `+ - # ~`, arrow, qualifier box on the end) |
 | Sequence: create / destroy message, execution specification, combined fragments with guards | *Create* / *Destroy* links, activation bar, fragment with operands; drag the dotted divider to resize operands |
@@ -97,8 +97,14 @@ drawn with whatever font the program that opens it has).
   operations also have a **return type** and a parameter list) *and* a quick-add line:
   `+ getName(id : int) : String` or `- age : int [0..1] = 18` is parsed for you.
   Link ends have role names, multiplicities and navigability.
-* **Data types**: the type drop-downs offer the primitive types, your own types
-  (Diagram > Data types...) and every class / interface / enumeration / data type in the project.
+* **Data types**: the type boxes (attribute type, return type, parameter type) accept only an
+  existing type: a primitive type (the Java-style ones and the lecture's `integer`, `bool`,
+  `string`), your own types (Diagram > Data types...) or any class / interface / enumeration /
+  data type drawn in the project - a class you draw is a usable type immediately. You can type in
+  the box and a list shows the types that start with what you typed (Up / Down + Enter or a click
+  takes one; the arrow button shows all of them). Press Enter or leave the box: a name that is not
+  a type empties the box and the status bar says so. A type that was already there when you only
+  visit the box is left alone. Quick add (`+ move(to : Foo) : Bar`) follows the same rule.
 * **Resize the panes** by dragging the thin separators between the explorer, palette, canvas and
   properties panel. View menu hides/shows them.
 * **Model explorer** (left): all diagrams and elements, with a filter box. Click an element to jump

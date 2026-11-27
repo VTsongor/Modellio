@@ -337,30 +337,35 @@ class PropertiesPanel(tk.Frame):
                        "exitpoint"):
             f.text("Documentation", s.doc, self._setter(s, "doc"), height=3)
 
+        shown = lambda: app.row_added(s)        # a new row must be visible, whatever the size
         if k in ("class", "datatype"):
             body = self._section("Attributes")
-            ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr",
-                            on_field=lambda it, k, o, n: app.attr_changed(s, it, k, o, n),
-                            note=lambda it: model.setter_warning(s, it))
-            ed.pack(fill="x")
-            self._attr_editor = ed
+            attr_ed = ListEditor(body, app, s.attrs, ATTR_SPEC, tag="attr", on_add=shown,
+                                 on_field=lambda it, key, old, new: app.attr_changed(
+                                     s, it, key, old, new),
+                                 note=lambda it: model.setter_warning(s, it))
+            attr_ed.pack(fill="x")
+            self._attr_editor = attr_ed
             ttk.Button(body, text="Add getter and setter", style="Mini.TButton",
-                       command=lambda: app.add_accessors(s, ed.sel)).pack(anchor="w", pady=(6, 0))
+                       command=lambda: app.add_accessors(s, attr_ed.sel)).pack(
+                anchor="w", pady=(6, 0))
         if k in ("class", "interface", "datatype"):
             body = self._section("Operations")
-            ed = ListEditor(body, app, s.ops, OP_SPEC, tag="op",
-                            on_any=self.refresh_attr_note)
-            ed.pack(fill="x")
-            self._ops_editor = ed
+            ops_ed = ListEditor(body, app, s.ops, OP_SPEC, tag="op", on_add=shown,
+                                on_any=self.refresh_attr_note)
+            ops_ed.pack(fill="x")
+            self._ops_editor = ops_ed
         if k == "enum":
             body = self._section("Literals")
-            ListEditor(body, app, s.literals, LITERAL_SPEC, tag="lit").pack(fill="x")
+            ListEditor(body, app, s.literals, LITERAL_SPEC, tag="lit", on_add=shown).pack(fill="x")
         if k == "fragment":
             body = self._section("Operands")
-            ListEditor(body, app, s.operands, OPERAND_SPEC, height=3, tag="opd").pack(fill="x")
+            ListEditor(body, app, s.operands, OPERAND_SPEC, height=3, tag="opd",
+                       on_add=shown).pack(fill="x")
         if k == "usecase":
             body = self._section("Extension points")
-            ListEditor(body, app, s.ext_points, EXTPT_SPEC, height=3, tag="ext").pack(fill="x")
+            ListEditor(body, app, s.ext_points, EXTPT_SPEC, height=3, tag="ext",
+                       on_add=shown).pack(fill="x")
         if k in ("state", "composite"):
             body = self._section("Internal activities")
             f = Form(body, app)
