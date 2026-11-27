@@ -1,0 +1,688 @@
+"""Data model of the UML editor (no tkinter in this file).
+
+A Project holds Diagrams, a Diagram holds Shapes (elements) and Links.
+Class members are plain dicts so they are easy to edit and to save as JSON.
+"""
+import copy
+import json
+import math
+import re
+
+LINE_H = 17                                  # set by the app from the font
+MEASURE = lambda text, bold=False: len(text) * 7   # replaced by the app
+
+PRIMITIVES = ["int", "long", "short", "byte", "float", "double", "boolean",
+              "char", "String", "Date", "Object", "void"]
+VISIBILITY = [("+", "public"), ("-", "private"), ("#", "protected"),
+              ("~", "package")]
+CLASS_LIKE = ("class", "interface", "enum", "datatype")
+FRAGMENT_OPERATORS = ["alt", "opt", "loop", "par", "break", "critical",
+                      "neg", "assert", "seq", "strict", "ref"]
+
+# ---------------------------------------------------------------------------
+# Element kinds.  geom: how a link leaves the shape.  container: drawn at the
+# back and only clickable on its border/title.  fixed: cannot be resized.
+# named: has an editable name (shown in the model tree, renamed in place).
+# ---------------------------------------------------------------------------
+SHAPE_KINDS = {
+    "class": {"title": "Class", "w": 160, "h": 90, "geom": "rect", "name": "Class",
+              "numbered": True, "named": True},
+    "interface": {"title": "Interface", "w": 160, "h": 70, "geom": "rect",
+                  "name": "Interface", "numbered": True, "named": True},
+    "enum": {"title": "Enumeration", "w": 150, "h": 80, "geom": "rect",
+             "name": "Enum", "numbered": True, "named": True},
+    "datatype": {"title": "Data type", "w": 150, "h": 70, "geom": "rect",
+                 "name": "DataType", "numbered": True, "named": True},
+    "actor": {"title": "Actor", "w": 70, "h": 100, "geom": "rect",
+              "name": "Actor", "numbered": True, "named": True},
+    "usecase": {"title": "Use case", "w": 160, "h": 70, "geom": "ellipse",
+                "name": "UseCase", "numbered": True, "named": True},
+    "boundary": {"title": "System boundary", "w": 340, "h": 280, "geom": "rect",
+                 "name": "System", "container": True, "named": True},
+    "lifeline": {"title": "Lifeline", "w": 120, "h": 330, "geom": "rect",
+                 "name": "Lifeline", "numbered": True, "named": True},
+    "activation": {"title": "Activation bar", "w": 16, "h": 80, "geom": "rect",
+                   "name": ""},
+    "fragment": {"title": "Combined fragment", "w": 300, "h": 160, "geom": "rect",
+                 "name": "alt", "container": True, "named": True},
+    "initial": {"title": "Initial node", "w": 26, "h": 26, "geom": "ellipse",
+                "name": "", "fixed": True},
+    "final": {"title": "Final node", "w": 32, "h": 32, "geom": "ellipse",
+              "name": "", "fixed": True},
+    "flowfinal": {"title": "Flow final", "w": 30, "h": 30, "geom": "ellipse",
+                  "name": "", "fixed": True},
+    "action": {"title": "Action", "w": 150, "h": 60, "geom": "rect",
+               "name": "Action", "numbered": True, "named": True},
+    "decision": {"title": "Decision / merge", "w": 54, "h": 54, "geom": "diamond",
+                 "name": ""},
+    "fork": {"title": "Fork / join", "w": 120, "h": 8, "geom": "rect", "name": ""},
+    "state": {"title": "State", "w": 150, "h": 66, "geom": "rect",
+              "name": "State", "numbered": True, "named": True},
+    "note": {"title": "Note", "w": 150, "h": 70, "geom": "rect", "name": ""},
+}
+
+LINK_KINDS = {
+    "association": {"title": "Association", "dash": False, "src": "none", "dst": "none", "label": ""},
+    "aggregation": {"title": "Aggregation", "dash": False, "src": "diamond", "dst": "none", "label": ""},
+    "composition": {"title": "Composition", "dash": False, "src": "fdiamond", "dst": "none", "label": ""},
+    "generalization": {"title": "Generalization", "dash": False, "src": "none", "dst": "tri", "label": ""},
+    "realization": {"title": "Realization", "dash": True, "src": "none", "dst": "tri", "label": ""},
+    "dependency": {"title": "Dependency", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "include": {"title": "Include", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "extend": {"title": "Extend", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "sync": {"title": "Synchronous message", "dash": False, "src": "none", "dst": "filled", "label": "message"},
+    "async": {"title": "Asynchronous message", "dash": False, "src": "none", "dst": "open", "label": "signal"},
+    "return": {"title": "Return message", "dash": True, "src": "none", "dst": "open", "label": ""},
+    "flow": {"title": "Control flow", "dash": False, "src": "none", "dst": "open", "label": ""},
+    "transition": {"title": "Transition", "dash": False, "src": "none", "dst": "open", "label": ""},
+    "notelink": {"title": "Note link", "dash": True, "src": "none", "dst": "none", "label": ""},
+}
+
+END_KINDS = ("association", "aggregation", "composition")   # have roles / multiplicities
+
+DIAGRAM_TYPES = {
+    "class": {"title": "Class diagram", "link_group": "Relationships",
+              "shapes": ["class", "interface", "enum", "datatype"],
+              "links": ["association", "aggregation", "composition",
+                        "generalization", "realization", "dependency"]},
+    "usecase": {"title": "Use case diagram", "link_group": "Relationships",
+                "shapes": ["actor", "usecase", "boundary"],
+                "links": ["association", "include", "extend", "generalization"]},
+    "sequence": {"title": "Sequence diagram", "link_group": "Messages",
+                 "shapes": ["lifeline", "activation", "fragment"],
+                 "links": ["sync", "async", "return"]},
+    "activity": {"title": "Activity diagram", "link_group": "Flows",
+                 "shapes": ["initial", "action", "decision", "fork", "final",
+                            "flowfinal"],
+                 "links": ["flow"]},
+    "state": {"title": "State machine diagram", "link_group": "Transitions",
+              "shapes": ["initial", "state", "decision", "fork", "final"],
+              "links": ["transition"]},
+}
+COMMON_SHAPES = ["note"]
+COMMON_LINKS = ["notelink"]
+
+SHAPE_PROPS = {
+    "name": "", "doc": "", "stereo": "", "abstract": False,
+    "attrs": [], "ops": [], "literals": [], "typ": "",
+    "operands": [{"guard": ""}], "entry": "", "doact": "", "exit": "",
+    "fill": None, "line": None, "show_attrs": True, "show_ops": True,
+}
+LINK_PROPS = {
+    "label": None, "args": "", "guard": "", "action": "",
+    "src_label": "", "dst_label": "", "src_role": "", "dst_role": "",
+    "nav": "none", "doc": "", "bends": [], "y": 0, "line": None,
+}
+
+
+# ---------------------------------------------------------------------------
+# Class members: text form, parsing and factories
+# ---------------------------------------------------------------------------
+def new_attr(n=1):
+    return {"vis": "-", "name": "attribute%d" % n, "type": "int", "mult": "",
+            "default": "", "static": False, "readonly": False}
+
+
+def new_op(n=1):
+    return {"vis": "+", "name": "operation%d" % n, "params": [], "ret": "void",
+            "static": False, "abstract": False}
+
+
+def new_param(n=1):
+    return {"name": "param%d" % n, "type": "int", "default": ""}
+
+
+def new_literal(n=1):
+    return {"name": "LITERAL%d" % n}
+
+
+def new_operand(n=1):
+    return {"guard": "" if n == 1 else "else"}
+
+
+def attr_text(a):
+    s = "%s %s" % (a["vis"], a["name"])
+    if a["type"]:
+        s += " : " + a["type"]
+    if a["mult"]:
+        s += " [%s]" % a["mult"]
+    if a["default"]:
+        s += " = " + a["default"]
+    if a.get("readonly"):
+        s += " {readOnly}"
+    return s
+
+
+def param_text(p):
+    s = "%s : %s" % (p["name"], p["type"]) if p["type"] else p["name"]
+    if p["default"]:
+        s += " = " + p["default"]
+    return s
+
+
+def op_text(o):
+    s = "%s %s(%s)" % (o["vis"], o["name"], ", ".join(param_text(p) for p in o["params"]))
+    if o["ret"]:
+        s += " : " + o["ret"]
+    return s
+
+
+def _split_top(text):
+    """Split at commas that are not inside <> or []."""
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        if ch in "<[(":
+            depth += 1
+        elif ch in ">])":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur)
+    return parts
+
+
+_ATTR_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s*(?::\s*([^=\[]+?))?\s*"
+                      r"(?:\[([^\]]*)\])?\s*(?:=\s*(.+?))?\s*$")
+_OP_RE = re.compile(r"^\s*([+\-#~])?\s*(\w+)\s*\((.*)\)\s*(?::\s*(.+?))?\s*$")
+
+
+def parse_attr(text):
+    """'+ name : String [0..1] = "x"'  ->  attribute dict (or None)."""
+    m = _ATTR_RE.match(text)
+    if not m:
+        return None
+    vis, name, typ, mult, default = m.groups()
+    return {"vis": vis or "-", "name": name, "type": (typ or "int").strip(),
+            "mult": mult or "", "default": default or "", "static": False,
+            "readonly": False}
+
+
+def parse_param(text):
+    m = re.match(r"^\s*(\w+)\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+?))?\s*$", text)
+    if not m:
+        return None
+    return {"name": m.group(1), "type": (m.group(2) or "int").strip(),
+            "default": m.group(3) or ""}
+
+
+def parse_op(text):
+    """'+ getName(id : int, deep : boolean) : String'  ->  operation dict."""
+    m = _OP_RE.match(text)
+    if not m:
+        return None
+    vis, name, params, ret = m.groups()
+    plist = []
+    for part in _split_top(params):
+        p = parse_param(part)
+        if p is None:
+            return None
+        plist.append(p)
+    return {"vis": vis or "+", "name": name, "params": plist,
+            "ret": (ret or "void").strip(), "static": False, "abstract": False}
+
+
+def stereotype_of(s):
+    if s.kind == "interface":
+        return "interface"
+    if s.kind == "enum":
+        return "enumeration"
+    if s.kind == "datatype":
+        return "dataType"
+    return s.stereo.strip()
+
+
+def class_layout(s):
+    """(header height, stereotype, sections) of a class-like box."""
+    stereo = stereotype_of(s)
+    head = 30 + (LINE_H - 2 if stereo else 0)
+    secs = []
+    if s.kind == "enum":
+        secs.append({"key": "literals", "rows": [(l["name"], "") for l in s.literals]})
+    else:
+        if s.kind in ("class", "datatype") and s.show_attrs:
+            secs.append({"key": "attrs", "rows": [
+                (attr_text(a), "underline" if a.get("static") else "") for a in s.attrs]})
+        if s.kind in ("class", "interface", "datatype") and s.show_ops:
+            secs.append({"key": "ops", "rows": [
+                (op_text(o), " ".join(x for x, on in (
+                    ("underline", o.get("static")),
+                    ("italic", o.get("abstract") or s.kind == "interface")) if on))
+                for o in s.ops]})
+    for sec in secs:
+        sec["h"] = max(24, LINE_H * len(sec["rows"]) + 12)
+    return head, stereo, secs
+
+
+def state_lines(s):
+    out = []
+    for key, label in (("entry", "entry"), ("doact", "do"), ("exit", "exit")):
+        if getattr(s, key).strip():
+            out.append("%s / %s" % (label, getattr(s, key).strip()))
+    return out
+
+
+# ---------------------------------------------------------------------------
+class Shape:
+    def __init__(self, sid, kind, x, y, w=None, h=None, **props):
+        info = SHAPE_KINDS[kind]
+        self.id = sid
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.w = info["w"] if w is None else w
+        self.h = info["h"] if h is None else h
+        for key, default in SHAPE_PROPS.items():
+            setattr(self, key, copy.deepcopy(props.get(key, default)))
+        if "name" not in props:
+            self.name = info["name"]
+        if kind == "note" and "doc" not in props:
+            self.doc = "Note"
+        self.fit()
+
+    @property
+    def cx(self):
+        return self.x + self.w / 2
+
+    @property
+    def cy(self):
+        return self.y + self.h / 2
+
+    def fit(self):
+        """Grow the shape so that its text fits."""
+        if self.kind in CLASS_LIKE:
+            head, stereo, secs = class_layout(self)
+            self.h = head + sum(sec["h"] for sec in secs)
+            need = [110, MEASURE(self.name, True) + 28]
+            if stereo:
+                need.append(MEASURE("«%s»" % stereo) + 24)
+            for sec in secs:
+                need += [MEASURE(t) + 20 for t, _ in sec["rows"]]
+            self.w = max(self.w, max(need))
+        elif self.kind == "state":
+            lines = state_lines(self)
+            if lines:
+                self.h = max(self.h, 34 + LINE_H * len(lines) + 8)
+                self.w = max(self.w, max(MEASURE(t) for t in lines) + 24)
+        elif self.kind == "lifeline":
+            self.w = max(self.w, MEASURE(self.display_name(), True) + 24)
+
+    def display_name(self):
+        if self.kind == "lifeline" and self.typ:
+            return "%s : %s" % (self.name, self.typ)
+        return self.name
+
+    def contains(self, px, py):
+        return (self.x <= px <= self.x + self.w and
+                self.y <= py <= self.y + self.h)
+
+    def hit(self, px, py):
+        """Like contains(), but containers only react on border and title."""
+        if not self.contains(px, py):
+            return False
+        if SHAPE_KINDS[self.kind].get("container"):
+            band = 8
+            return (py <= self.y + 26 or px <= self.x + band or
+                    px >= self.x + self.w - band or py >= self.y + self.h - band)
+        return True
+
+    def edge_point(self, tx, ty):
+        if self.kind == "fork":
+            # synchronization bars: attach straight above/below (or beside) the other end
+            if self.w >= self.h:
+                px = min(max(tx, self.x + 6), self.x + self.w - 6)
+                return (px, self.y if ty < self.cy else self.y + self.h)
+            py = min(max(ty, self.y + 6), self.y + self.h - 6)
+            return (self.x if tx < self.cx else self.x + self.w, py)
+        dx, dy = tx - self.cx, ty - self.cy
+        if dx == 0 and dy == 0:
+            return (self.cx, self.cy)
+        hw, hh = self.w / 2, self.h / 2
+        geom = SHAPE_KINDS[self.kind]["geom"]
+        if geom == "ellipse":
+            t = 1 / math.sqrt((dx / hw) ** 2 + (dy / hh) ** 2)
+        elif geom == "diamond":
+            t = 1 / (abs(dx) / hw + abs(dy) / hh)
+        else:
+            t = min(hw / abs(dx) if dx else math.inf,
+                    hh / abs(dy) if dy else math.inf)
+        return (self.cx + dx * t, self.cy + dy * t)
+
+    def handles(self):
+        """Resize handles: name -> (x, y)."""
+        x, y, w, h = self.x, self.y, self.w, self.h
+        if SHAPE_KINDS[self.kind].get("fixed"):
+            return {}
+        if self.kind in CLASS_LIKE:           # height comes from the text
+            return {"w": (x, y + h / 2), "e": (x + w, y + h / 2)}
+        return {"nw": (x, y), "n": (x + w / 2, y), "ne": (x + w, y),
+                "e": (x + w, y + h / 2), "se": (x + w, y + h),
+                "s": (x + w / 2, y + h), "sw": (x, y + h), "w": (x, y + h / 2)}
+
+    def to_dict(self):
+        d = {"id": self.id, "kind": self.kind, "x": self.x, "y": self.y,
+             "w": self.w, "h": self.h}
+        for key in SHAPE_PROPS:
+            d[key] = copy.deepcopy(getattr(self, key))
+        return d
+
+    @staticmethod
+    def from_dict(d):
+        props = {k: d[k] for k in SHAPE_PROPS if k in d}
+        return Shape(d["id"], d["kind"], d["x"], d["y"], d["w"], d["h"], **props)
+
+
+class Link:
+    def __init__(self, lid, kind, src, dst, **props):
+        self.id = lid
+        self.kind = kind
+        self.src = src            # id of the source Shape
+        self.dst = dst            # id of the target Shape
+        for key, default in LINK_PROPS.items():
+            setattr(self, key, copy.deepcopy(props.get(key, default)))
+        if self.label is None:
+            self.label = LINK_KINDS[kind]["label"]
+
+    def to_dict(self):
+        d = {"id": self.id, "kind": self.kind, "src": self.src, "dst": self.dst}
+        for key in LINK_PROPS:
+            d[key] = copy.deepcopy(getattr(self, key))
+        return d
+
+    @staticmethod
+    def from_dict(d):
+        props = {k: d[k] for k in LINK_PROPS if k in d}
+        return Link(d["id"], d["kind"], d["src"], d["dst"], **props)
+
+
+def link_text(l):
+    """The text written in the middle of a link."""
+    k = l.kind
+    guard = "[%s]" % l.guard if l.guard else ""
+    if k == "transition":
+        t = l.label
+        if guard:
+            t = (t + " " if t else "") + guard
+        if l.action:
+            t += " / " + l.action
+        return t
+    if k in ("sync", "async"):
+        return ((guard + " ") if guard else "") + "%s(%s)" % (l.label, l.args)
+    if k == "include":
+        return "«include»"
+    if k == "extend":
+        return "«extend»" + ("\n" + guard if guard else "")
+    if k in ("flow", "return"):
+        return ((guard + " ") if guard else "") + l.label
+    return l.label
+
+
+def link_heads(l):
+    info = LINK_KINDS[l.kind]
+    src, dst = info["src"], info["dst"]
+    if l.kind in END_KINDS:
+        if l.nav in ("target", "both") and dst == "none":
+            dst = "open"
+        if l.nav in ("source", "both") and src == "none":
+            src = "open"
+    return src, dst
+
+
+def can_link(dtype, kind, src, dst):
+    """Which elements may be connected by this kind of link."""
+    if SHAPE_KINDS[src.kind].get("container") or SHAPE_KINDS[dst.kind].get("container"):
+        return False
+    if kind == "notelink":
+        return src.kind == "note" or dst.kind == "note"
+    if src.kind == "note" or dst.kind == "note":
+        return False
+    if src is dst and dtype in ("usecase", "activity"):
+        return False
+    if dtype == "sequence":
+        return (src.kind in ("lifeline", "activation") and
+                dst.kind in ("lifeline", "activation"))
+    if dtype in ("activity", "state"):
+        return src.kind not in ("final", "flowfinal") and dst.kind != "initial"
+    if dtype == "usecase":
+        if kind in ("include", "extend"):
+            return src.kind == dst.kind == "usecase"
+        if kind == "generalization":
+            return src.kind == dst.kind
+        return {src.kind, dst.kind} == {"actor", "usecase"}
+    if dtype == "class":
+        if kind == "realization":
+            return src.kind != "interface" and dst.kind == "interface"
+        if kind == "generalization":
+            return src.kind == dst.kind
+    return True
+
+
+def _seq_x(shape, other):
+    if shape.kind == "activation":
+        if other is None or other.cx >= shape.cx:
+            return shape.x + shape.w
+        return shape.x
+    return shape.cx
+
+
+def dist_to_segment(px, py, a, b):
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    length2 = dx * dx + dy * dy
+    if length2 == 0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / length2))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+class Diagram:
+    def __init__(self, dtype, name):
+        self.dtype = dtype
+        self.name = name
+        self.shapes = []
+        self.links = []
+        self.next_id = 1
+        self.zoom = 1.0           # view setting, not saved
+
+    # ---- shapes ---------------------------------------------------------
+    def get(self, sid):
+        for s in self.shapes:
+            if s.id == sid:
+                return s
+        return None
+
+    def add_shape(self, kind, x, y, w=None, h=None):
+        info = SHAPE_KINDS[kind]
+        props = {}
+        if info.get("numbered"):
+            props["name"] = info["name"] + str(
+                sum(1 for s in self.shapes if s.kind == kind) + 1)
+        shape = Shape(self.next_id, kind, max(0, x), max(0, y), w, h, **props)
+        self.next_id += 1
+        self.shapes.append(shape)
+        return shape
+
+    def add_link(self, kind, src, dst, y=0):
+        link = Link(self.next_id, kind, src.id, dst.id, y=y)
+        self.next_id += 1
+        self.links.append(link)
+        return link
+
+    def remove_shape(self, shape):
+        self.links = [l for l in self.links
+                      if l.src != shape.id and l.dst != shape.id]
+        self.shapes.remove(shape)
+
+    def remove_link(self, link):
+        self.links.remove(link)
+
+    def ordered_shapes(self):
+        back = [s for s in self.shapes if SHAPE_KINDS[s.kind].get("container")]
+        front = [s for s in self.shapes if not SHAPE_KINDS[s.kind].get("container")]
+        return back + front
+
+    def shape_at(self, px, py):
+        for s in reversed(self.ordered_shapes()):
+            if s.hit(px, py):
+                return s
+        return None
+
+    def children_of(self, container):
+        """Shapes lying completely inside a container (boundary, fragment)."""
+        out = []
+        for s in self.shapes:
+            if s is container:
+                continue
+            if (s.x >= container.x and s.y >= container.y and
+                    s.x + s.w <= container.x + container.w and
+                    s.y + s.h <= container.y + container.h):
+                out.append(s)
+        return out
+
+    # ---- links ----------------------------------------------------------
+    def link_points(self, link):
+        src, dst = self.get(link.src), self.get(link.dst)
+        if self.dtype == "sequence":
+            y = link.y
+            if src is dst:
+                x = _seq_x(src, None)
+                return [(x, y), (x + 48, y), (x + 48, y + 24), (x, y + 24)]
+            return [(_seq_x(src, dst), y), (_seq_x(dst, src), y)]
+        if src is dst:
+            x, y = src.x, src.y
+            return [(x + src.w * 0.3, y), (x + src.w * 0.3, y - 32),
+                    (x + src.w * 0.7, y - 32), (x + src.w * 0.7, y)]
+        if link.bends:
+            first, last = link.bends[0], link.bends[-1]
+            p1 = src.edge_point(first[0], first[1])
+            p2 = dst.edge_point(last[0], last[1])
+            return [p1] + [tuple(b) for b in link.bends] + [p2]
+        p1 = src.edge_point(dst.cx, dst.cy)
+        p2 = dst.edge_point(src.cx, src.cy)
+        if dst.kind == "fork" and src.kind != "fork":
+            p1 = src.edge_point(*p2)          # aim at the attach point on the bar
+        elif src.kind == "fork" and dst.kind != "fork":
+            p2 = dst.edge_point(*p1)
+        group = [l for l in self.links
+                 if not l.bends and {l.src, l.dst} == {link.src, link.dst}]
+        if len(group) > 1:      # several links between the same two shapes
+            a, b = sorted((src, dst), key=lambda s: s.id)
+            dx, dy = b.cx - a.cx, b.cy - a.cy
+            n = math.hypot(dx, dy) or 1
+            off = (group.index(link) - (len(group) - 1) / 2) * 20
+            ox, oy = -dy / n * off, dx / n * off
+            p1 = (p1[0] + ox, p1[1] + oy)
+            p2 = (p2[0] + ox, p2[1] + oy)
+        return [p1, p2]
+
+    def link_side(self, link):
+        """Unit normal pointing away from the other links between the same two shapes
+        (None when the link is alone or in the middle), so its label can sit outside."""
+        src, dst = self.get(link.src), self.get(link.dst)
+        if self.dtype == "sequence" or src is dst or link.bends:
+            return None
+        group = [l for l in self.links
+                 if not l.bends and {l.src, l.dst} == {link.src, link.dst}]
+        if len(group) < 2:
+            return None
+        k = group.index(link) - (len(group) - 1) / 2
+        if k == 0:
+            return None
+        a, b = sorted((src, dst), key=lambda s: s.id)
+        dx, dy = b.cx - a.cx, b.cy - a.cy
+        n = math.hypot(dx, dy) or 1
+        sgn = 1 if k > 0 else -1
+        return (-dy / n * sgn, dx / n * sgn)
+
+    def link_at(self, px, py, tol=6):
+        for link in reversed(self.links):
+            pts = self.link_points(link)
+            for a, b in zip(pts, pts[1:]):
+                if dist_to_segment(px, py, a, b) <= tol:
+                    return link
+        return None
+
+    def bounds(self):
+        """Bounding box of everything drawn: shapes plus the paths of all links
+        (loops and bends can stick out of the shapes)."""
+        if not self.shapes:
+            return (0, 0, 0, 0)
+        xs = [s.x for s in self.shapes] + [s.x + s.w for s in self.shapes]
+        ys = [s.y for s in self.shapes] + [s.y + s.h for s in self.shapes]
+        for l in self.links:
+            if self.get(l.src) is None or self.get(l.dst) is None:
+                continue
+            for px, py in self.link_points(l):
+                xs.append(px)
+                ys.append(py)
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    # ---- saving ---------------------------------------------------------
+    def to_dict(self):
+        return {"type": self.dtype, "name": self.name, "next_id": self.next_id,
+                "shapes": [s.to_dict() for s in self.shapes],
+                "links": [l.to_dict() for l in self.links]}
+
+    @staticmethod
+    def from_dict(d):
+        if d["type"] not in DIAGRAM_TYPES:
+            raise ValueError("unknown diagram type: %s" % d["type"])
+        diagram = Diagram(d["type"], d["name"])
+        for sd in d["shapes"]:
+            if sd["kind"] not in SHAPE_KINDS:
+                raise ValueError("unknown element: %s" % sd["kind"])
+            diagram.shapes.append(Shape.from_dict(sd))
+        for ld in d["links"]:
+            if ld["kind"] not in LINK_KINDS:
+                raise ValueError("unknown link: %s" % ld["kind"])
+            if diagram.get(ld["src"]) is None or diagram.get(ld["dst"]) is None:
+                raise ValueError("a link points to a missing element")
+            diagram.links.append(Link.from_dict(ld))
+        ids = [s.id for s in diagram.shapes] + [l.id for l in diagram.links]
+        diagram.next_id = max([d.get("next_id", 1)] + [i + 1 for i in ids])
+        return diagram
+
+
+class Project:
+    def __init__(self, name="Untitled project"):
+        self.name = name
+        self.diagrams = []
+        self.types = []           # data types defined by the user
+
+    def type_names(self):
+        """Every type that can be chosen for an attribute / parameter."""
+        names = list(PRIMITIVES)
+        names += [t for t in self.types if t not in names]
+        for d in self.diagrams:
+            for s in d.shapes:
+                if s.kind in CLASS_LIKE and s.name and s.name not in names:
+                    names.append(s.name)
+        return names
+
+    def to_dict(self):
+        return {"format": "uml-editor", "version": 2, "name": self.name,
+                "types": list(self.types),
+                "diagrams": [d.to_dict() for d in self.diagrams]}
+
+    @staticmethod
+    def from_dict(data):
+        p = Project(data.get("name", "Untitled project"))
+        p.types = list(data.get("types", []))
+        p.diagrams = [Diagram.from_dict(d) for d in data["diagrams"]]
+        if not p.diagrams:
+            raise ValueError("the file contains no diagrams")
+        return p
+
+
+def save_project(path, project):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(project.to_dict(), f, indent=2, ensure_ascii=False)
+
+
+def load_project(path):
+    with open(path, encoding="utf-8") as f:
+        return Project.from_dict(json.load(f))

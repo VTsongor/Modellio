@@ -1,0 +1,1938 @@
+{
+  "format": "uml-editor",
+  "version": 2,
+  "name": "Webshop",
+  "types": [
+    "Decimal",
+    "Date"
+  ],
+  "diagrams": [
+    {
+      "type": "class",
+      "name": "Domain model",
+      "next_id": 14,
+      "shapes": [
+        {
+          "id": 1,
+          "kind": "class",
+          "x": 60,
+          "y": 90,
+          "w": 230,
+          "h": 130,
+          "name": "Customer",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [
+            {
+              "vis": "-",
+              "name": "name",
+              "type": "String",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            },
+            {
+              "vis": "-",
+              "name": "email",
+              "type": "String",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            }
+          ],
+          "ops": [
+            {
+              "vis": "+",
+              "name": "placeOrder",
+              "params": [
+                {
+                  "name": "items",
+                  "type": "List",
+                  "default": ""
+                }
+              ],
+              "ret": "Order",
+              "static": false,
+              "abstract": false
+            },
+            {
+              "vis": "+",
+              "name": "getEmail",
+              "params": [],
+              "ret": "String",
+              "static": false,
+              "abstract": false
+            }
+          ],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 2,
+          "kind": "class",
+          "x": 420,
+          "y": 90,
+          "w": 200,
+          "h": 149,
+          "name": "Order",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [
+            {
+              "vis": "-",
+              "name": "id",
+              "type": "int",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            },
+            {
+              "vis": "-",
+              "name": "date",
+              "type": "Date",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            },
+            {
+              "vis": "-",
+              "name": "status",
+              "type": "OrderStatus",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            }
+          ],
+          "ops": [
+            {
+              "vis": "+",
+              "name": "total",
+              "params": [],
+              "ret": "Decimal",
+              "static": false,
+              "abstract": false
+            },
+            {
+              "vis": "+",
+              "name": "cancel",
+              "params": [],
+              "ret": "void",
+              "static": false,
+              "abstract": false
+            }
+          ],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 3,
+          "kind": "enum",
+          "x": 760,
+          "y": 90,
+          "w": 150,
+          "h": 135,
+          "name": "OrderStatus",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [
+            {
+              "name": "NEW"
+            },
+            {
+              "name": "PAID"
+            },
+            {
+              "name": "SHIPPED"
+            },
+            {
+              "name": "CANCELLED"
+            }
+          ],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 4,
+          "kind": "class",
+          "x": 420,
+          "y": 380,
+          "w": 200,
+          "h": 92,
+          "name": "OrderLine",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [
+            {
+              "vis": "-",
+              "name": "quantity",
+              "type": "int",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            }
+          ],
+          "ops": [
+            {
+              "vis": "+",
+              "name": "subtotal",
+              "params": [],
+              "ret": "Decimal",
+              "static": false,
+              "abstract": false
+            }
+          ],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 5,
+          "kind": "class",
+          "x": 760,
+          "y": 380,
+          "w": 190,
+          "h": 104,
+          "name": "Product",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [
+            {
+              "vis": "-",
+              "name": "name",
+              "type": "String",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            },
+            {
+              "vis": "-",
+              "name": "price",
+              "type": "Decimal",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            }
+          ],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 6,
+          "kind": "interface",
+          "x": 60,
+          "y": 400,
+          "w": 250,
+          "h": 78,
+          "name": "Payable",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [
+            {
+              "vis": "+",
+              "name": "pay",
+              "params": [
+                {
+                  "name": "amount",
+                  "type": "Decimal",
+                  "default": ""
+                }
+              ],
+              "ret": "boolean",
+              "static": false,
+              "abstract": false
+            }
+          ],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 7,
+          "kind": "class",
+          "x": 60,
+          "y": 560,
+          "w": 250,
+          "h": 92,
+          "name": "CreditCardPayment",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [
+            {
+              "vis": "-",
+              "name": "cardNumber",
+              "type": "String",
+              "mult": "",
+              "default": "",
+              "static": false,
+              "readonly": false
+            }
+          ],
+          "ops": [
+            {
+              "vis": "+",
+              "name": "pay",
+              "params": [
+                {
+                  "name": "amount",
+                  "type": "Decimal",
+                  "default": ""
+                }
+              ],
+              "ret": "boolean",
+              "static": false,
+              "abstract": false
+            }
+          ],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        }
+      ],
+      "links": [
+        {
+          "id": 8,
+          "kind": "association",
+          "src": 1,
+          "dst": 2,
+          "label": "places",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "1",
+          "dst_label": "0..*",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "target",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 9,
+          "kind": "association",
+          "src": 2,
+          "dst": 3,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "1",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "target",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 10,
+          "kind": "composition",
+          "src": 2,
+          "dst": 4,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "1",
+          "dst_label": "1..*",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 11,
+          "kind": "association",
+          "src": 4,
+          "dst": 5,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "*",
+          "dst_label": "1",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "target",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 12,
+          "kind": "realization",
+          "src": 7,
+          "dst": 6,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 13,
+          "kind": "dependency",
+          "src": 2,
+          "dst": 6,
+          "label": "<<use>>",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "type": "usecase",
+      "name": "Shopping use cases",
+      "next_id": 15,
+      "shapes": [
+        {
+          "id": 1,
+          "kind": "boundary",
+          "x": 250,
+          "y": 40,
+          "w": 440,
+          "h": 470,
+          "name": "Webshop",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 2,
+          "kind": "usecase",
+          "x": 330,
+          "y": 110,
+          "w": 160,
+          "h": 70,
+          "name": "Browse catalog",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 3,
+          "kind": "usecase",
+          "x": 330,
+          "y": 230,
+          "w": 160,
+          "h": 70,
+          "name": "Place order",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 4,
+          "kind": "usecase",
+          "x": 520,
+          "y": 150,
+          "w": 150,
+          "h": 60,
+          "name": "Apply voucher",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 5,
+          "kind": "usecase",
+          "x": 330,
+          "y": 350,
+          "w": 160,
+          "h": 70,
+          "name": "Pay order",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 6,
+          "kind": "usecase",
+          "x": 330,
+          "y": 440,
+          "w": 160,
+          "h": 56,
+          "name": "Track delivery",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 7,
+          "kind": "actor",
+          "x": 90,
+          "y": 220,
+          "w": 70,
+          "h": 100,
+          "name": "Customer",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 8,
+          "kind": "actor",
+          "x": 780,
+          "y": 350,
+          "w": 70,
+          "h": 100,
+          "name": "Payment provider",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        }
+      ],
+      "links": [
+        {
+          "id": 9,
+          "kind": "association",
+          "src": 7,
+          "dst": 2,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 10,
+          "kind": "association",
+          "src": 7,
+          "dst": 3,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 11,
+          "kind": "association",
+          "src": 7,
+          "dst": 6,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 12,
+          "kind": "include",
+          "src": 3,
+          "dst": 5,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 13,
+          "kind": "extend",
+          "src": 4,
+          "dst": 3,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 14,
+          "kind": "association",
+          "src": 8,
+          "dst": 5,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "type": "sequence",
+      "name": "Checkout",
+      "next_id": 11,
+      "shapes": [
+        {
+          "id": 1,
+          "kind": "lifeline",
+          "x": 60,
+          "y": 40,
+          "w": 120,
+          "h": 330,
+          "name": "customer",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 2,
+          "kind": "lifeline",
+          "x": 300,
+          "y": 40,
+          "w": 120,
+          "h": 330,
+          "name": "shop",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "Order",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 3,
+          "kind": "lifeline",
+          "x": 540,
+          "y": 40,
+          "w": 120,
+          "h": 330,
+          "name": "gateway",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "CreditCardPayment",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 4,
+          "kind": "fragment",
+          "x": 250,
+          "y": 250,
+          "w": 460,
+          "h": 160,
+          "name": "alt",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": "payment ok"
+            },
+            {
+              "guard": "declined"
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 5,
+          "kind": "activation",
+          "x": 352,
+          "y": 120,
+          "w": 16,
+          "h": 110,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        }
+      ],
+      "links": [
+        {
+          "id": 6,
+          "kind": "sync",
+          "src": 1,
+          "dst": 2,
+          "label": "checkout",
+          "args": "cart",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 110,
+          "line": null
+        },
+        {
+          "id": 7,
+          "kind": "sync",
+          "src": 2,
+          "dst": 3,
+          "label": "pay",
+          "args": "total",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 160,
+          "line": null
+        },
+        {
+          "id": 8,
+          "kind": "return",
+          "src": 3,
+          "dst": 2,
+          "label": "boolean",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 200,
+          "line": null
+        },
+        {
+          "id": 9,
+          "kind": "return",
+          "src": 2,
+          "dst": 1,
+          "label": "confirmation",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 290,
+          "line": null
+        },
+        {
+          "id": 10,
+          "kind": "async",
+          "src": 2,
+          "dst": 1,
+          "label": "sendError",
+          "args": "reason",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 370,
+          "line": null
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "name": "Order processing",
+      "next_id": 23,
+      "shapes": [
+        {
+          "id": 1,
+          "kind": "initial",
+          "x": 340,
+          "y": 40,
+          "w": 26,
+          "h": 26,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 2,
+          "kind": "action",
+          "x": 280,
+          "y": 110,
+          "w": 150,
+          "h": 60,
+          "name": "Receive order",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 3,
+          "kind": "decision",
+          "x": 328,
+          "y": 210,
+          "w": 54,
+          "h": 54,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 4,
+          "kind": "action",
+          "x": 100,
+          "y": 320,
+          "w": 150,
+          "h": 60,
+          "name": "Pack items",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 5,
+          "kind": "action",
+          "x": 470,
+          "y": 320,
+          "w": 150,
+          "h": 60,
+          "name": "Reject order",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 6,
+          "kind": "fork",
+          "x": 140,
+          "y": 430,
+          "w": 440,
+          "h": 8,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 7,
+          "kind": "action",
+          "x": 100,
+          "y": 490,
+          "w": 150,
+          "h": 60,
+          "name": "Ship parcel",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 8,
+          "kind": "action",
+          "x": 470,
+          "y": 490,
+          "w": 150,
+          "h": 60,
+          "name": "Send e-mail",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 9,
+          "kind": "fork",
+          "x": 140,
+          "y": 590,
+          "w": 440,
+          "h": 8,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 10,
+          "kind": "final",
+          "x": 354,
+          "y": 640,
+          "w": 32,
+          "h": 32,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 11,
+          "kind": "final",
+          "x": 670,
+          "y": 334,
+          "w": 32,
+          "h": 32,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        }
+      ],
+      "links": [
+        {
+          "id": 12,
+          "kind": "flow",
+          "src": 1,
+          "dst": 2,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 13,
+          "kind": "flow",
+          "src": 2,
+          "dst": 3,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 14,
+          "kind": "flow",
+          "src": 3,
+          "dst": 4,
+          "label": "",
+          "args": "",
+          "guard": "in stock",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 15,
+          "kind": "flow",
+          "src": 3,
+          "dst": 5,
+          "label": "",
+          "args": "",
+          "guard": "out of stock",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 16,
+          "kind": "flow",
+          "src": 4,
+          "dst": 6,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 17,
+          "kind": "flow",
+          "src": 6,
+          "dst": 7,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 18,
+          "kind": "flow",
+          "src": 6,
+          "dst": 8,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 19,
+          "kind": "flow",
+          "src": 7,
+          "dst": 9,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 20,
+          "kind": "flow",
+          "src": 8,
+          "dst": 9,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 21,
+          "kind": "flow",
+          "src": 9,
+          "dst": 10,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 22,
+          "kind": "flow",
+          "src": 5,
+          "dst": 11,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        }
+      ]
+    },
+    {
+      "type": "state",
+      "name": "Order lifecycle",
+      "next_id": 14,
+      "shapes": [
+        {
+          "id": 1,
+          "kind": "initial",
+          "x": 50,
+          "y": 190,
+          "w": 26,
+          "h": 26,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 2,
+          "kind": "state",
+          "x": 130,
+          "y": 170,
+          "w": 150,
+          "h": 66,
+          "name": "New",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 3,
+          "kind": "state",
+          "x": 470,
+          "y": 170,
+          "w": 150,
+          "h": 66,
+          "name": "Paid",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "reserveStock()",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 4,
+          "kind": "state",
+          "x": 810,
+          "y": 170,
+          "w": 150,
+          "h": 66,
+          "name": "Shipped",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "track()",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 5,
+          "kind": "state",
+          "x": 470,
+          "y": 360,
+          "w": 150,
+          "h": 66,
+          "name": "Cancelled",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "refund()",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        },
+        {
+          "id": 6,
+          "kind": "final",
+          "x": 870,
+          "y": 380,
+          "w": 32,
+          "h": 32,
+          "name": "",
+          "doc": "",
+          "stereo": "",
+          "abstract": false,
+          "attrs": [],
+          "ops": [],
+          "literals": [],
+          "typ": "",
+          "operands": [
+            {
+              "guard": ""
+            }
+          ],
+          "entry": "",
+          "doact": "",
+          "exit": "",
+          "fill": null,
+          "line": null,
+          "show_attrs": true,
+          "show_ops": true
+        }
+      ],
+      "links": [
+        {
+          "id": 7,
+          "kind": "transition",
+          "src": 1,
+          "dst": 2,
+          "label": "",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 8,
+          "kind": "transition",
+          "src": 2,
+          "dst": 3,
+          "label": "pay",
+          "args": "",
+          "guard": "amount ok",
+          "action": "charge()",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 9,
+          "kind": "transition",
+          "src": 3,
+          "dst": 4,
+          "label": "ship",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 10,
+          "kind": "transition",
+          "src": 2,
+          "dst": 5,
+          "label": "cancel",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 11,
+          "kind": "transition",
+          "src": 3,
+          "dst": 5,
+          "label": "cancel",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 12,
+          "kind": "transition",
+          "src": 4,
+          "dst": 6,
+          "label": "deliver",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        },
+        {
+          "id": 13,
+          "kind": "transition",
+          "src": 4,
+          "dst": 4,
+          "label": "scan",
+          "args": "",
+          "guard": "",
+          "action": "",
+          "src_label": "",
+          "dst_label": "",
+          "src_role": "",
+          "dst_role": "",
+          "nav": "none",
+          "doc": "",
+          "bends": [],
+          "y": 0,
+          "line": null
+        }
+      ]
+    }
+  ]
+}

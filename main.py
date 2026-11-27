@@ -1,0 +1,855 @@
+"""UML Studio - a diagram editor for class, use case, sequence, activity and
+state machine diagrams.
+
+Run with:  python main.py      (Windows: python main.py or py main.py)
+"""
+import json
+import os
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+import icons
+import model
+import render
+import theme
+from canvas_view import CanvasView
+from model import (COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES, LINK_KINDS, PRIMITIVES,
+                   SHAPE_KINDS, Diagram, Project)
+from panels import Explorer, Palette, TabBar
+from props import PropertiesPanel
+from widgets import IconButton, Tooltip
+
+APP_NAME = "UML Studio"
+HINT_SELECT = ("Click to select, drag to move, drag on empty space to select several. "
+               "Double-click renames. Ctrl + wheel zooms.")
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title(APP_NAME)
+        w, h = min(1440, root.winfo_screenwidth() - 80), min(880, root.winfo_screenheight() - 100)
+        root.geometry("%dx%d+%d+%d" % (w, h, (root.winfo_screenwidth() - w) // 2, 30))
+        root.minsize(980, 600)
+        theme.init_fonts(root)
+        theme.set_theme("light")
+        theme.apply_style(root)
+        self._metrics()
+
+        self.project = Project()
+        self.project.diagrams.append(Diagram("class", "Class diagram 1"))
+        self.current = self.project.diagrams[0]
+        self.open_tabs = [self.current]
+        self.path = None
+        self.dirty = False
+        self.clipboard = None
+        self.section_state = {}
+        self.undo_stack, self.redo_stack = [], []
+        self._last_tag, self._last_touch = None, 0.0
+        self._tree_job = None
+        self.sizes = (250, 310)
+        self.btn = {}
+        self.view = None
+        self.status = tk.StringVar(value=HINT_SELECT)
+        self.zoom_text = tk.StringVar(value="100%")
+        self.pos_text = tk.StringVar(value="")
+        self.sel_text = tk.StringVar(value="")
+
+        self.build_menu()
+        self.build_ui()
+        self.bind_keys()
+        self.open_diagram(self.current)
+        self.update_title()
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def _metrics(self):
+        self._f = tkfont.Font(root=self.root, font=theme.font(render.NORMAL))
+        self._fb = tkfont.Font(root=self.root, font=theme.font(render.NORMAL, "bold"))
+        model.LINE_H = self._f.metrics("linespace") + 3
+        cache = {}
+
+        def measure(text, bold=False):
+            # Tk's font.measure is slow (~1 ms), and every redraw re-fits every shape
+            key = (text, bold)
+            w = cache.get(key)
+            if w is None:
+                if len(cache) > 20000:
+                    cache.clear()
+                w = cache[key] = (self._fb if bold else self._f).measure(text)
+            return w
+
+        model.MEASURE = measure
+
+    # ------------------------------------------------------------ layout
+    def build_ui(self):
+        c = theme.C
+        for w in self.root.winfo_children():
+            if not isinstance(w, tk.Menu):
+                w.destroy()
+        self.btn = {}
+        self.build_toolbar()
+        self.build_statusbar()
+        main = tk.PanedWindow(self.root, orient="horizontal", sashwidth=7, bd=0,
+                              sashrelief="flat", bg=c["app"], opaqueresize=True)
+        main.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+        self.main = main
+        left = tk.PanedWindow(main, orient="vertical", sashwidth=7, bd=0, sashrelief="flat",
+                              bg=c["app"], opaqueresize=True)
+        self.left = left
+        self.explorer = Explorer(left, self)
+        self.palette = Palette(left, self)
+        left.add(self.explorer, minsize=110, height=300, stretch="always")
+        left.add(self.palette, minsize=110, stretch="always")
+        center = tk.Frame(main, bg=c["panel"], highlightthickness=1,
+                          highlightbackground=c["border"], highlightcolor=c["border"])
+        self.tabbar = TabBar(center, self)
+        self.tabbar.pack(fill="x")
+        self.view = CanvasView(center, self)
+        self.view.pack(fill="both", expand=True)
+        self.view.show_grid = getattr(self, "_grid_on", True)
+        self.view.snap_on = getattr(self, "_snap_on", True)
+        self.props = PropertiesPanel(main, self)
+        main.add(left, minsize=170, width=self.sizes[0], stretch="never")
+        main.add(center, minsize=320, stretch="always")
+        main.add(self.props, minsize=230, width=self.sizes[1], stretch="never")
+        self.btn["grid"].set_active(self.view.show_grid)
+        self.btn["snap"].set_active(self.view.snap_on)
+        if not self.v_expl.get():            # keep panels hidden through a theme switch
+            main.forget(left)
+        if not self.v_props.get():
+            main.forget(self.props)
+
+    def build_toolbar(self):
+        c = theme.C
+        bar = tk.Frame(self.root, bg=c["panel"])
+        bar.pack(side="top", fill="x")
+        tk.Frame(self.root, height=1, bg=c["border"]).pack(side="top", fill="x")
+        inner = tk.Frame(bar, bg=c["panel"])
+        inner.pack(side="left", padx=8, pady=3)
+
+        def btn(icon, cmd, tip, key=None):
+            b = IconButton(inner, icon, cmd, tip)
+            b.pack(side="left", padx=1)
+            if key:
+                self.btn[key] = b
+            return b
+
+        def sep():
+            tk.Frame(inner, width=1, bg=c["border"]).pack(side="left", fill="y", padx=8, pady=5)
+
+        btn("new", self.new_project, "New project (Ctrl+N)")
+        btn("open", self.open_project, "Open project (Ctrl+O)")
+        btn("save", self.save, "Save (Ctrl+S)")
+        sep()
+        btn("undo", self.undo, "Undo (Ctrl+Z)", "undo")
+        btn("redo", self.redo, "Redo (Ctrl+Y)", "redo")
+        sep()
+        btn("cut", lambda: self.view.cut(), "Cut (Ctrl+X)", "cut")
+        btn("copy", lambda: self.view.copy(), "Copy (Ctrl+C)", "copy")
+        btn("paste", lambda: self.view.paste(), "Paste (Ctrl+V)", "paste")
+        btn("delete", lambda: self.view.delete_selected(), "Delete (Del)", "delete")
+        sep()
+        btn("zoom_out", lambda: self.view.set_zoom(self.view.zoom / 1.2), "Zoom out (Ctrl+-)")
+        z = tk.Label(inner, textvariable=self.zoom_text, width=5, bg=c["panel"], fg=c["text"],
+                     cursor="hand2")
+        z.pack(side="left")
+        z.bind("<Button-1>", lambda e: self.view.set_zoom(1.0))
+        Tooltip(z, "Reset zoom to 100% (Ctrl+0)")
+        btn("zoom_in", lambda: self.view.set_zoom(self.view.zoom * 1.2), "Zoom in (Ctrl++)")
+        btn("zoom_fit", lambda: self.view.zoom_fit(), "Fit diagram to window (Ctrl+9)")
+        sep()
+        btn("grid", self.toggle_grid, "Show grid", "grid")
+        btn("snap", self.toggle_snap, "Snap to grid", "snap")
+        a = btn("align", self.popup_align, "Align and distribute selected elements")
+        self.align_btn = a
+        sep()
+        btn("export", self.export_svg, "Export diagram as SVG")
+        t = IconButton(bar, "theme", self.toggle_theme, "Switch light / dark theme")
+        t.pack(side="right", padx=10)
+
+    def build_statusbar(self):
+        c = theme.C
+        bar = tk.Frame(self.root, bg=c["panel"])
+        bar.pack(side="bottom", fill="x")
+        tk.Frame(self.root, height=1, bg=c["border"]).pack(side="bottom", fill="x")
+        tk.Label(bar, textvariable=self.status, bg=c["panel"], fg=c["muted"], anchor="w",
+                 padx=12, pady=4).pack(side="left", fill="x", expand=True)
+        for var, wd in ((self.sel_text, 22), (self.pos_text, 14), (self.zoom_text, 6)):
+            tk.Label(bar, textvariable=var, bg=c["panel"], fg=c["muted"], width=wd,
+                     anchor="e", padx=6).pack(side="right")
+
+    # -------------------------------------------------------------- menus
+    def build_menu(self):
+        m = tk.Menu(self.root)
+        f = tk.Menu(m, tearoff=0)
+        f.add_command(label="New project", accelerator="Ctrl+N", command=self.new_project)
+        f.add_command(label="Open...", accelerator="Ctrl+O", command=self.open_project)
+        f.add_command(label="Save", accelerator="Ctrl+S", command=self.save)
+        f.add_command(label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
+        f.add_separator()
+        f.add_command(label="Export diagram as SVG...", command=self.export_svg)
+        f.add_separator()
+        f.add_command(label="Exit", command=self.on_close)
+        m.add_cascade(label="File", menu=f)
+
+        e = tk.Menu(m, tearoff=0)
+        e.add_command(label="Undo", accelerator="Ctrl+Z", command=self.undo)
+        e.add_command(label="Redo", accelerator="Ctrl+Y", command=self.redo)
+        e.add_separator()
+        e.add_command(label="Cut", accelerator="Ctrl+X", command=lambda: self.view.cut())
+        e.add_command(label="Copy", accelerator="Ctrl+C", command=lambda: self.view.copy())
+        e.add_command(label="Paste", accelerator="Ctrl+V", command=lambda: self.view.paste())
+        e.add_command(label="Duplicate", accelerator="Ctrl+D", command=lambda: self.view.duplicate())
+        e.add_command(label="Delete", accelerator="Del", command=lambda: self.view.delete_selected())
+        e.add_separator()
+        e.add_command(label="Select all", accelerator="Ctrl+A", command=lambda: self.view.select_all())
+        e.add_command(label="Rename", accelerator="F2", command=lambda: self.view.rename_selected())
+        m.add_cascade(label="Edit", menu=e)
+
+        v = tk.Menu(m, tearoff=0)
+        v.add_command(label="Zoom in", accelerator="Ctrl++", command=lambda: self.view.set_zoom(self.view.zoom * 1.2))
+        v.add_command(label="Zoom out", accelerator="Ctrl+-", command=lambda: self.view.set_zoom(self.view.zoom / 1.2))
+        v.add_command(label="Actual size", accelerator="Ctrl+0", command=lambda: self.view.set_zoom(1.0))
+        v.add_command(label="Fit to window", accelerator="Ctrl+9", command=lambda: self.view.zoom_fit())
+        v.add_separator()
+        self.v_grid = tk.BooleanVar(value=True)
+        self.v_snap = tk.BooleanVar(value=True)
+        self.v_guides = tk.BooleanVar(value=True)
+        v.add_checkbutton(label="Show grid", variable=self.v_grid, command=self.toggle_grid_menu)
+        v.add_checkbutton(label="Snap to grid", variable=self.v_snap, command=self.toggle_snap_menu)
+        v.add_checkbutton(label="Smart alignment guides", variable=self.v_guides,
+                          command=lambda: setattr(self.view, "guides_on", self.v_guides.get()))
+        v.add_separator()
+        self.v_expl = tk.BooleanVar(value=True)
+        self.v_props = tk.BooleanVar(value=True)
+        v.add_checkbutton(label="Model explorer and palette", variable=self.v_expl,
+                          command=lambda: self.toggle_panel("left"))
+        v.add_checkbutton(label="Properties panel", variable=self.v_props,
+                          command=lambda: self.toggle_panel("props"))
+        v.add_separator()
+        v.add_command(label="Switch light / dark theme", command=self.toggle_theme)
+        m.add_cascade(label="View", menu=v)
+
+        self.insert_menu = tk.Menu(m, tearoff=0)
+        m.add_cascade(label="Insert", menu=self.insert_menu)
+
+        d = tk.Menu(m, tearoff=0)
+        for dtype, info in DIAGRAM_TYPES.items():
+            d.add_command(label="New " + info["title"].lower(),
+                          command=lambda t=dtype: self.new_diagram(t))
+        d.add_separator()
+        d.add_command(label="Rename diagram...", command=lambda: self.rename_diagram(self.current))
+        d.add_command(label="Duplicate diagram", command=lambda: self.duplicate_diagram(self.current))
+        d.add_command(label="Delete diagram", command=lambda: self.delete_diagram(self.current))
+        d.add_separator()
+        d.add_command(label="Data types...", command=self.edit_types)
+        d.add_command(label="Rename project...", command=self.rename_project)
+        m.add_cascade(label="Diagram", menu=d)
+
+        h = tk.Menu(m, tearoff=0)
+        h.add_command(label="Keyboard shortcuts", command=self.show_shortcuts)
+        h.add_command(label="About", command=lambda: messagebox.showinfo(
+            APP_NAME, "%s\nClass, use case, sequence, activity and state machine diagrams." % APP_NAME))
+        m.add_cascade(label="Help", menu=h)
+        self.root.config(menu=m)
+
+    def rebuild_insert_menu(self):
+        m = self.insert_menu
+        m.delete(0, "end")
+        info = DIAGRAM_TYPES[self.current.dtype]
+        for k in info["shapes"] + COMMON_SHAPES:
+            m.add_command(label=SHAPE_KINDS[k]["title"], command=lambda t="s:" + k: self.set_tool(t))
+        m.add_separator()
+        for k in info["links"] + COMMON_LINKS:
+            m.add_command(label=LINK_KINDS[k]["title"], command=lambda t="l:" + k: self.set_tool(t))
+
+    def popup_align(self):
+        m = tk.Menu(self.root, tearoff=0)
+        for label, mode in (("Align left", "left"), ("Align center", "hcenter"),
+                            ("Align right", "right"), (None, None), ("Align top", "top"),
+                            ("Align middle", "vcenter"), ("Align bottom", "bottom"),
+                            (None, None), ("Space horizontally", "hdist"),
+                            ("Space vertically", "vdist")):
+            if label is None:
+                m.add_separator()
+            else:
+                m.add_command(label=label, command=lambda md=mode: self.view.align(md))
+        b = self.align_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def bind_keys(self):
+        r = self.root
+
+        def guard(fn):
+            def h(e):
+                w = r.focus_get()
+                if isinstance(w, (tk.Entry, tk.Text, ttk.Entry, ttk.Combobox, ttk.Spinbox)):
+                    return None
+                fn()
+                return "break"
+            return h
+
+        def always(fn):
+            def h(e):
+                fn()
+                return "break"
+            return h
+
+        for keys, fn in ((("<Control-z>", "<Control-Z>"), self.undo),
+                         (("<Control-y>", "<Control-Y>", "<Control-Shift-Z>", "<Control-Shift-z>"), self.redo),
+                         (("<Control-c>",), lambda: self.view.copy()),
+                         (("<Control-x>",), lambda: self.view.cut()),
+                         (("<Control-v>",), lambda: self.view.paste()),
+                         (("<Control-d>",), lambda: self.view.duplicate()),
+                         (("<Control-a>",), lambda: self.view.select_all())):
+            for k in keys:
+                r.bind(k, guard(fn))
+        for keys, fn in ((("<Control-s>",), self.save), (("<Control-Shift-S>",), self.save_as),
+                         (("<Control-o>",), self.open_project), (("<Control-n>",), self.new_project),
+                         (("<Control-0>",), lambda: self.view.set_zoom(1.0)),
+                         (("<Control-9>",), lambda: self.view.zoom_fit()),
+                         (("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"),
+                          lambda: self.view.set_zoom(self.view.zoom * 1.2)),
+                         (("<Control-minus>", "<Control-KP_Subtract>"),
+                          lambda: self.view.set_zoom(self.view.zoom / 1.2))):
+            for k in keys:
+                r.bind(k, always(fn))
+
+    def show_shortcuts(self):
+        rows = [("Ctrl+N / O / S", "New / open / save project"), ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                ("Ctrl+C / X / V", "Copy / cut / paste"), ("Ctrl+D", "Duplicate"),
+                ("Delete", "Delete selection"), ("Ctrl+A", "Select all"),
+                ("F2 or double-click", "Rename"), ("Arrow keys", "Nudge (Shift = 10 px)"),
+                ("Shift+click", "Add to selection"), ("Alt+drag", "Move without alignment guides"),
+                ("Ctrl + mouse wheel", "Zoom"), ("Middle mouse drag", "Pan"),
+                ("Esc", "Cancel tool / clear selection"), ("Ctrl+0 / Ctrl+9", "100% / fit to window")]
+        top = tk.Toplevel(self.root)
+        top.title("Keyboard shortcuts")
+        top.configure(bg=theme.C["panel"], padx=20, pady=16)
+        top.transient(self.root)
+        for i, (k, v) in enumerate(rows):
+            tk.Label(top, text=k, bg=theme.C["panel"], fg=theme.C["text"], font=theme.font(13, "bold"),
+                     anchor="w").grid(row=i, column=0, sticky="w", padx=(0, 24), pady=2)
+            tk.Label(top, text=v, bg=theme.C["panel"], fg=theme.C["muted"], anchor="w").grid(
+                row=i, column=1, sticky="w", pady=2)
+
+    # ------------------------------------------------------------ history
+    def snapshot(self):
+        p = self.project
+        sel = [o.id for o in (self.view.selection if self.view else [])]
+        cur = p.diagrams.index(self.current) if self.current in p.diagrams else 0
+        tabs = [p.diagrams.index(d) for d in self.open_tabs if d in p.diagrams]
+        return (json.dumps(p.to_dict()), cur, tabs, sel, [d.zoom for d in p.diagrams])
+
+    def touch(self, tag=None):
+        """Call BEFORE changing the model: remembers the state for undo."""
+        now = time.monotonic()
+        self.dirty = True
+        if tag is not None and tag == self._last_tag and now - self._last_touch < 1.5:
+            self._last_touch = now
+            return
+        self.undo_stack.append(self.snapshot())
+        del self.undo_stack[:-80]
+        self.redo_stack.clear()
+        self._last_tag, self._last_touch = tag, now
+        self.update_title()
+        self.update_buttons()
+
+    def restore(self, snap):
+        data, cur, tabs, sel, zooms = snap
+        self.view.end_inline(False)
+        x0, y0 = self.view.canvas.xview()[0], self.view.canvas.yview()[0]
+        self.project = Project.from_dict(json.loads(data))
+        for d, z in zip(self.project.diagrams, zooms):
+            d.zoom = z
+        self.current = self.project.diagrams[min(cur, len(self.project.diagrams) - 1)]
+        self.open_tabs = [self.project.diagrams[i] for i in tabs if i < len(self.project.diagrams)] or [self.current]
+        if self.current not in self.open_tabs:
+            self.open_tabs.append(self.current)
+        self.view.set_diagram(self.current)
+        self.view.canvas.xview_moveto(x0)
+        self.view.canvas.yview_moveto(y0)
+        ids = set(sel)
+        d = self.current
+        self.view.select([o for o in d.shapes + d.links if o.id in ids])
+        self.tabbar.rebuild()
+        self.explorer.refresh()
+        self.rebuild_insert_menu()
+        self.palette.rebuild(self.current.dtype)
+        self.zoom_changed(self.view.zoom)
+        self.dirty = True
+        self.update_title()
+        self.update_buttons()
+
+    def undo(self):
+        if not self.undo_stack:
+            return
+        self.redo_stack.append(self.snapshot())
+        self._last_tag = None
+        self.restore(self.undo_stack.pop())
+        self.set_status("Undo")
+
+    def redo(self):
+        if not self.redo_stack:
+            return
+        self.undo_stack.append(self.snapshot())
+        self._last_tag = None
+        self.restore(self.redo_stack.pop())
+        self.set_status("Redo")
+
+    def update_buttons(self):
+        if "undo" in self.btn:
+            self.btn["undo"].set_enabled(bool(self.undo_stack))
+            self.btn["redo"].set_enabled(bool(self.redo_stack))
+
+    # ------------------------------------------------------ callbacks (view)
+    def set_status(self, text):
+        self.status.set(text)
+
+    def set_cursor_pos(self, pos):
+        self.pos_text.set("" if pos is None else "x %d   y %d" % pos)
+
+    def zoom_changed(self, z):
+        self.zoom_text.set("%d%%" % round(z * 100))
+
+    def set_tool(self, tool, sticky=False):
+        self.view.set_tool(tool, sticky)
+        self.palette.highlight(tool)
+        if tool.startswith("s:"):
+            t = SHAPE_KINDS[tool[2:]]["title"]
+            self.set_status("%s: click on the canvas, or drag to draw it at the size you want.%s" % (
+                t, " (Esc to stop)" if sticky else ""))
+        elif tool.startswith("l:"):
+            t = LINK_KINDS[tool[2:]]["title"]
+            self.set_status("%s: click the source element, then the target (or drag between them)." % t)
+        else:
+            self.set_status(HINT_SELECT)
+        self.view.canvas.focus_set()
+
+    def selection_changed(self):
+        sel = self.view.selection
+        self.props.show()
+        self.explorer.sync()
+        n = len(sel)
+        self.sel_text.set("" if n == 0 else "%d selected" % n)
+        for k in ("cut", "copy", "delete"):
+            if k in self.btn:
+                self.btn[k].set_enabled(n > 0)
+        if "paste" in self.btn:
+            self.btn["paste"].set_enabled(bool(self.clipboard))
+
+    def structure_changed(self):
+        self.update_title()
+        self.update_buttons()
+        self.schedule_tree()
+        if "paste" in self.btn:
+            self.btn["paste"].set_enabled(bool(self.clipboard))
+
+    def content_changed(self):
+        self.view.redraw()
+        self.update_title()
+        self.schedule_tree()
+
+    def edit_finished(self):
+        self.update_title()
+        self.schedule_tree()
+
+    def schedule_tree(self):
+        if self._tree_job:
+            self.root.after_cancel(self._tree_job)
+        self._tree_job = self.root.after(250, self._refresh_tree)
+
+    def _refresh_tree(self):
+        self._tree_job = None
+        self.explorer.refresh()
+
+    def geometry_changed(self, s):
+        sp = getattr(self.props, "spins", None)
+        if sp and sp[0] is s:
+            for k, v in sp[1].items():
+                v.set(str(int(round(getattr(s, k)))))
+
+    def focus_properties(self):
+        def find(w):
+            for ch in w.winfo_children():
+                if isinstance(ch, tk.Text):
+                    return ch
+                r = find(ch)
+                if r:
+                    return r
+        t = find(self.props.scroll.inner)
+        if t:
+            t.focus_set()
+
+    # --------------------------------------------------------- editing API
+    def set_attr(self, obj, attr, value):
+        if getattr(obj, attr) == value:
+            return
+        self.touch(("attr", id(obj), attr))
+        setattr(obj, attr, value)
+        self.content_changed()
+
+    def set_attr_many(self, objs, attr, value):
+        self.touch(("many", attr, tuple(id(o) for o in objs)))
+        for o in objs:
+            setattr(o, attr, value)
+        self.content_changed()
+
+    def set_geometry(self, s, key, text):
+        try:
+            v = max(0 if key in "xy" else 4, int(float(text)))
+        except ValueError:
+            return
+        if getattr(s, key) == v:
+            return
+        self.touch(("geo", id(s), key))
+        setattr(s, key, v)
+        s.fit()
+        self.view.redraw()
+        self.geometry_changed(s)
+
+    def set_orientation(self, s, value):
+        horizontal = value == "Horizontal"
+        if (s.w >= s.h) == horizontal:
+            return
+        self.touch()
+        s.w, s.h = s.h, s.w
+        self.view.redraw()
+        self.props.show()
+
+    def reverse_link(self, l):
+        self.touch()
+        l.src, l.dst = l.dst, l.src
+        l.src_label, l.dst_label = l.dst_label, l.src_label
+        l.src_role, l.dst_role = l.dst_role, l.src_role
+        l.bends = l.bends[::-1]
+        if l.nav == "target":
+            l.nav = "source"
+        elif l.nav == "source":
+            l.nav = "target"
+        self.view.redraw()
+        self.props.show()
+
+    def clear_bends(self, l):
+        self.touch()
+        l.bends = []
+        self.view.redraw()
+        self.props.show()
+
+    # ----------------------------------------------------------- diagrams
+    def open_diagram(self, d):
+        if d not in self.open_tabs:
+            self.open_tabs.append(d)
+        changed = d is not self.current or self.view.diagram is not d
+        old_type = self.current.dtype if self.current else None
+        self.current = d
+        if changed:
+            self.view.set_diagram(d)
+        if old_type != d.dtype or not self.palette.rows:
+            self.palette.rebuild(d.dtype)
+        self.rebuild_insert_menu()
+        self.tabbar.rebuild()
+        self.set_tool("select")
+        self.selection_changed()
+        self.zoom_changed(self.view.zoom)
+        self.explorer.refresh()
+
+    def reveal(self, didx, sid):
+        d = self.project.diagrams[didx]
+        if d is not self.current:
+            self.open_diagram(d)
+        s = d.get(sid)
+        if s is not None:
+            self.view.select([s])
+            self.scroll_to(s)
+
+    def scroll_to(self, s):
+        c, z = self.view.canvas, self.view.zoom
+        region = c.cget("scrollregion").split()
+        if len(region) < 4:
+            return
+        rw, rh = float(region[2]), float(region[3])
+        vw, vh = c.winfo_width(), c.winfo_height()
+        x, y = s.cx * z, s.cy * z
+        x0, x1 = c.canvasx(0), c.canvasx(vw)
+        y0, y1 = c.canvasy(0), c.canvasy(vh)
+        if not (x0 <= x <= x1 and y0 <= y <= y1):
+            c.xview_moveto(max(0, (x - vw / 2) / rw))
+            c.yview_moveto(max(0, (y - vh / 2) / rh))
+
+    def close_tab(self, d):
+        if len(self.open_tabs) == 1:
+            return
+        i = self.open_tabs.index(d)
+        self.open_tabs.remove(d)
+        if d is self.current:
+            self.open_diagram(self.open_tabs[max(0, i - 1)])
+        else:
+            self.tabbar.rebuild()
+
+    def new_diagram(self, dtype):
+        info = DIAGRAM_TYPES[dtype]
+        n = sum(1 for d in self.project.diagrams if d.dtype == dtype) + 1
+        self.touch()
+        d = Diagram(dtype, "%s %d" % (info["title"], n))
+        self.project.diagrams.append(d)
+        self.open_diagram(d)
+
+    def rename_diagram(self, d):
+        name = simpledialog.askstring("Rename diagram", "New name:", initialvalue=d.name,
+                                      parent=self.root)
+        if name and name.strip():
+            self.rename_diagram_live(d, name.strip())
+            self.props.show()
+
+    def rename_diagram_live(self, d, name):
+        if not name or name == d.name:
+            return
+        self.touch(("dname", id(d)))
+        d.name = name
+        self.tabbar.rebuild()
+        self.schedule_tree()
+
+    def duplicate_diagram(self, d):
+        self.touch()
+        nd = Diagram.from_dict(json.loads(json.dumps(d.to_dict())))
+        nd.name = d.name + " copy"
+        self.project.diagrams.append(nd)
+        self.open_diagram(nd)
+
+    def delete_diagram(self, d):
+        if len(self.project.diagrams) == 1:
+            messagebox.showinfo("Delete diagram", "A project needs at least one diagram.")
+            return
+        if not messagebox.askyesno("Delete diagram", "Delete '%s'?" % d.name):
+            return
+        self.touch()
+        i = self.project.diagrams.index(d)
+        self.project.diagrams.remove(d)
+        if d in self.open_tabs:
+            self.open_tabs.remove(d)
+        if d is self.current or not self.open_tabs:
+            self.current = None
+            self.open_diagram(self.project.diagrams[max(0, i - 1)])
+        else:
+            self.tabbar.rebuild()
+            self.explorer.refresh()
+
+    def rename_project(self):
+        name = simpledialog.askstring("Rename project", "Project name:",
+                                      initialvalue=self.project.name, parent=self.root)
+        if name and name.strip():
+            self.rename_project_live(name.strip())
+            self.props.show()
+
+    def rename_project_live(self, name):
+        if not name or name == self.project.name:
+            return
+        self.touch(("pname",))
+        self.project.name = name
+        self.update_title()
+        self.schedule_tree()
+
+    # ---------------------------------------------------------- data types
+    def edit_types(self):
+        c = theme.C
+        top = tk.Toplevel(self.root)
+        top.title("Data types")
+        top.configure(bg=c["panel"], padx=16, pady=14)
+        top.transient(self.root)
+        top.grab_set()
+        tk.Label(top, text="Predefined types", bg=c["panel"], fg=c["muted"],
+                 font=theme.font(12, "bold")).grid(row=0, column=0, sticky="w")
+        tk.Label(top, text=",  ".join(PRIMITIVES), bg=c["panel"], fg=c["text"], wraplength=360,
+                 justify="left", anchor="w").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 10))
+        tk.Label(top, text="Your own types (shown in every Type list)", bg=c["panel"], fg=c["muted"],
+                 font=theme.font(12, "bold")).grid(row=2, column=0, sticky="w")
+        lb = tk.Listbox(top, height=8, bg=c["entry"], fg=c["text"], bd=0, highlightthickness=1,
+                        highlightbackground=c["border"], selectbackground=c["accent"],
+                        selectforeground=c["accent_fg"], activestyle="none")
+        lb.grid(row=3, column=0, sticky="nsew", pady=4)
+        for t in self.project.types:
+            lb.insert("end", t)
+        var = tk.StringVar()
+        e = ttk.Entry(top, textvariable=var)
+        e.grid(row=4, column=0, sticky="ew", pady=4)
+
+        def add(_=None):
+            n = var.get().strip()
+            if n and n not in self.project.types and n not in PRIMITIVES:
+                self.touch()
+                self.project.types.append(n)
+                lb.insert("end", n)
+                var.set("")
+                self.schedule_tree()
+
+        def remove():
+            sel = lb.curselection()
+            if sel:
+                self.touch()
+                del self.project.types[sel[0]]
+                lb.delete(sel[0])
+                self.schedule_tree()
+
+        e.bind("<Return>", add)
+        ttk.Button(top, text="Add", command=add).grid(row=4, column=1, padx=(6, 0))
+        ttk.Button(top, text="Remove selected", command=remove).grid(row=3, column=1, sticky="n",
+                                                                     padx=(6, 0), pady=4)
+        tk.Label(top, text="Classes, interfaces, enumerations and data types of your diagrams\n"
+                           "are also offered as types automatically.", bg=c["panel"], fg=c["muted"],
+                 justify="left").grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 8))
+        ttk.Button(top, text="Close", style="Accent.TButton", command=top.destroy).grid(
+            row=6, column=1, sticky="e")
+        top.columnconfigure(0, weight=1)
+        e.focus_set()
+
+    # --------------------------------------------------------- view toggles
+    def toggle_grid(self):
+        self.view.toggle_grid()
+        self.v_grid.set(self.view.show_grid)
+        self._grid_on = self.view.show_grid
+        self.btn["grid"].set_active(self.view.show_grid)
+
+    def toggle_grid_menu(self):
+        if self.v_grid.get() != self.view.show_grid:
+            self.toggle_grid()
+
+    def toggle_snap(self):
+        self.view.snap_on = not self.view.snap_on
+        self.v_snap.set(self.view.snap_on)
+        self._snap_on = self.view.snap_on
+        self.btn["snap"].set_active(self.view.snap_on)
+
+    def toggle_snap_menu(self):
+        if self.v_snap.get() != self.view.snap_on:
+            self.toggle_snap()
+
+    def toggle_panel(self, which):
+        m = self.main
+        if which == "left":
+            w, on, width = self.left, self.v_expl.get(), self.sizes[0]
+            if on:
+                m.add(w, before=m.panes()[0], minsize=170, width=width, stretch="never")
+            else:
+                self.sizes = (w.winfo_width(), self.sizes[1])
+                m.forget(w)
+        else:
+            w, on, width = self.props, self.v_props.get(), self.sizes[1]
+            if on:
+                m.add(w, minsize=230, width=width, stretch="never")
+            else:
+                self.sizes = (self.sizes[0], w.winfo_width())
+                m.forget(w)
+
+    def toggle_theme(self):
+        name = "dark" if theme.C["name"] == "light" else "light"
+        try:
+            self.sizes = (self.left.winfo_width() or self.sizes[0],
+                          self.props.winfo_width() or self.sizes[1])
+        except tk.TclError:
+            pass
+        sel = list(self.view.selection)
+        theme.set_theme(name)
+        theme.apply_style(self.root)
+        self.build_ui()
+        self.view.set_diagram(self.current)
+        self.palette.rebuild(self.current.dtype)
+        self.tabbar.rebuild()
+        self.explorer.refresh()
+        self.view.select(sel)
+        self.zoom_changed(self.view.zoom)
+        self.update_buttons()
+
+    # ---------------------------------------------------------------- files
+    def update_title(self):
+        name = os.path.basename(self.path) if self.path else self.project.name
+        self.root.title("%s%s - %s" % (name, " *" if self.dirty else "", APP_NAME))
+
+    def confirm_discard(self):
+        if not self.dirty:
+            return True
+        answer = messagebox.askyesnocancel(APP_NAME, "Save the changes to this project first?")
+        if answer is None:
+            return False
+        return self.save() if answer else True
+
+    def new_project(self):
+        if not self.confirm_discard():
+            return
+        self.load(Project(), None)
+
+    def load(self, project, path):
+        self.project = project
+        if not project.diagrams:
+            project.diagrams.append(Diagram("class", "Class diagram 1"))
+        self.path = path
+        self.dirty = False
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.current = project.diagrams[0]
+        self.open_tabs = [self.current]
+        self.view.set_diagram(self.current)
+        self.open_diagram(self.current)
+        self.update_title()
+        self.update_buttons()
+
+    def open_project(self):
+        if not self.confirm_discard():
+            return
+        path = filedialog.askopenfilename(filetypes=[("UML project", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            project = model.load_project(path)
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            messagebox.showerror("Open", "Cannot open this file:\n%s" % err)
+            return
+        self.load(project, path)
+        self.set_status("Opened %s" % path)
+
+    def save(self):
+        if not self.path:
+            return self.save_as()
+        return self.write(self.path)
+
+    def save_as(self):
+        path = filedialog.asksaveasfilename(defaultextension=".json",
+                                            filetypes=[("UML project", "*.json")],
+                                            initialfile=self.project.name)
+        return self.write(path) if path else False
+
+    def write(self, path):
+        try:
+            model.save_project(path, self.project)
+        except OSError as err:
+            messagebox.showerror("Save", "Cannot save:\n%s" % err)
+            return False
+        self.path = path
+        self.dirty = False
+        self.update_title()
+        self.set_status("Saved %s" % path)
+        return True
+
+    def export_svg(self):
+        path = filedialog.asksaveasfilename(defaultextension=".svg", filetypes=[("SVG image", "*.svg")],
+                                            initialfile=self.current.name)
+        if not path:
+            return
+        try:
+            render.export_svg(path, self.current, theme.LIGHT)
+        except OSError as err:
+            messagebox.showerror("Export", "Cannot export:\n%s" % err)
+            return
+        self.set_status("Exported %s" % path)
+
+    def on_close(self):
+        if self.confirm_discard():
+            self.root.destroy()
+
+
+if __name__ == "__main__":
+    tk_root = tk.Tk()
+    App(tk_root)
+    tk_root.mainloop()

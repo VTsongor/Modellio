@@ -1,0 +1,936 @@
+"""The diagram canvas: drawing, mouse and keyboard handling."""
+import copy
+import math
+import sys
+import tkinter as tk
+from tkinter import ttk
+
+import model
+import theme
+from model import (CLASS_LIKE, LINK_KINDS, SHAPE_KINDS, Link, Shape, can_link,
+                   class_layout, dist_to_segment)
+from render import TkPainter, draw_diagram, draw_overlay, label_anchor
+
+GRID = 20          # distance of the grid lines
+SNAP = 10          # snapping step
+MIN_ZOOM, MAX_ZOOM = 0.25, 3.0
+
+
+# Tk reports the Alt key in a different modifier bit on each platform.
+ALT_MASK = 0x20000 if sys.platform == "win32" else (0x10 if sys.platform == "darwin" else 0x8)
+
+
+class CanvasView(tk.Frame):
+    def __init__(self, parent, app):
+        c = theme.C
+        super().__init__(parent, bg=c["canvas"], highlightthickness=1,
+                         highlightbackground=c["border"], highlightcolor=c["border"])
+        self.app = app
+        self.diagram = None
+        self.selection = []
+        self.tool = "select"
+        self.sticky = False
+        self.show_grid = True
+        self.snap_on = True
+        self.guides_on = True
+        self.drag = None
+        self.pending = None
+        self.guides = []
+        self.hover = None
+        self.inline = None
+        self._region = None
+        self._drag_id = 0
+        self._cursor = ""
+
+        self.canvas = tk.Canvas(self, bg=c["canvas"], highlightthickness=0, bd=0)
+        self.xbar = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.ybar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(xscrollcommand=self.xbar.set, yscrollcommand=self.ybar.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.ybar.grid(row=0, column=1, sticky="ns")
+        self.xbar.grid(row=1, column=0, sticky="ew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        cv = self.canvas
+        cv.bind("<Button-1>", self.on_press)
+        cv.bind("<B1-Motion>", self.on_drag)
+        cv.bind("<ButtonRelease-1>", self.on_release)
+        cv.bind("<Motion>", self.on_motion)
+        cv.bind("<Leave>", lambda e: self.app.set_cursor_pos(None))
+        cv.bind("<Double-Button-1>", self.on_double)
+        cv.bind("<Button-3>", self.on_context)
+        if sys.platform == "darwin":
+            cv.bind("<Button-2>", self.on_context)
+        else:
+            cv.bind("<ButtonPress-2>", lambda e: cv.scan_mark(e.x, e.y))
+            cv.bind("<B2-Motion>", lambda e: cv.scan_dragto(e.x, e.y, gain=1))
+        cv.bind("<MouseWheel>", self.on_wheel)
+        cv.bind("<Button-4>", self.on_wheel)
+        cv.bind("<Button-5>", self.on_wheel)
+        cv.bind("<Delete>", lambda e: self.delete_selected())
+        cv.bind("<BackSpace>", lambda e: self.delete_selected())
+        cv.bind("<Escape>", lambda e: self.escape())
+        cv.bind("<F2>", lambda e: self.rename_selected())
+        for key, dx, dy in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
+            cv.bind("<%s>" % key, lambda e, dx=dx, dy=dy: self.nudge(dx, dy, False))
+            cv.bind("<Shift-%s>" % key, lambda e, dx=dx, dy=dy: self.nudge(dx, dy, True))
+        self.menu = tk.Menu(self, tearoff=0)
+
+    # ------------------------------------------------------------ basics
+    @property
+    def zoom(self):
+        return self.diagram.zoom if self.diagram else 1.0
+
+    def pos(self, ev):
+        z = self.zoom
+        return self.canvas.canvasx(ev.x) / z, self.canvas.canvasy(ev.y) / z
+
+    def snap(self, v):
+        return round(v / SNAP) * SNAP if self.snap_on else v
+
+    def set_diagram(self, d):
+        self.end_inline(True)
+        self.diagram = d
+        self.selection = []
+        self.pending = None
+        self.drag = None
+        self._region = None
+        self.redraw(full=True)
+        self.canvas.xview_moveto(0)
+        self.canvas.yview_moveto(0)
+
+    def set_tool(self, tool, sticky=False):
+        self.tool = tool
+        self.sticky = sticky and tool != "select"
+        self.pending = None
+        self.drag = None
+        self.guides = []
+        self.hover = None
+        self._set_cursor("crosshair" if tool != "select" else "")
+        self.draw_ov()
+
+    def _set_cursor(self, cur):
+        if cur != self._cursor:
+            self._cursor = cur
+            try:
+                self.canvas.config(cursor=cur)
+            except tk.TclError:
+                self.canvas.config(cursor="")
+
+    def escape(self):
+        self.end_inline(False)
+        if self.tool != "select" or self.pending:
+            self.app.set_tool("select")
+        else:
+            self.select([])
+
+    # ----------------------------------------------------------- drawing
+    def redraw(self, full=False):
+        d = self.diagram
+        if d is None:
+            return
+        c = self.canvas
+        for s in d.shapes:
+            s.fit()
+        self.update_region(force=full)
+        c.delete("dg")
+        p = TkPainter(c, self.zoom, "dg")
+        ids = {s.id for s in self.selection if isinstance(s, Link)}
+        draw_diagram(p, d, theme.C, ids)
+        c.tag_lower("dg")
+        c.tag_lower("grid")
+        self.draw_ov()
+
+    def draw_ov(self):
+        if self.diagram is None:
+            return
+        c = self.canvas
+        c.delete("ov")
+        draw_overlay(c, self.zoom, self.diagram, self.selection, theme.C, self._extra)
+        c.tag_raise("ov")
+
+    def _extra(self, c, z):
+        C = theme.C
+        d = self.drag
+        if d and d["type"] == "band":
+            c.create_rectangle(d["x0"] * z, d["y0"] * z, d["x1"] * z, d["y1"] * z,
+                               outline=C["accent"], fill=C["accent_soft"], stipple="gray25",
+                               tags="ov")
+            c.create_rectangle(d["x0"] * z, d["y0"] * z, d["x1"] * z, d["y1"] * z,
+                               outline=C["accent"], tags="ov")
+        if d and d["type"] == "place" and d["moved"]:
+            c.create_rectangle(d["x0"] * z, d["y0"] * z, d["x1"] * z, d["y1"] * z,
+                               outline=C["accent"], dash=(4, 3), width=1.5, tags="ov")
+        for g in self.guides:
+            if g[0] == "x":
+                c.create_line(g[1] * z, g[2] * z, g[1] * z, g[3] * z, fill=C["guide"], tags="ov")
+            else:
+                c.create_line(g[2] * z, g[1] * z, g[3] * z, g[1] * z, fill=C["guide"], tags="ov")
+        if self.pending:
+            self._draw_pending(c, z)
+        if self.hover is not None:
+            s, ok = self.hover
+            col = C["ok"] if ok else C["danger"]
+            c.create_rectangle(s.x * z - 4, s.y * z - 4, (s.x + s.w) * z + 4, (s.y + s.h) * z + 4,
+                               outline=col, width=2, tags="ov")
+
+    def _draw_pending(self, c, z):
+        pend = self.pending
+        src = pend["src"]
+        mx, my = pend["mx"], pend["my"]
+        if self.diagram.dtype == "sequence":
+            a = (src.cx, my)
+            b = (mx, my)
+        else:
+            a = src.edge_point(mx, my)
+            b = (mx, my)
+        c.create_line(a[0] * z, a[1] * z, b[0] * z, b[1] * z, fill=theme.C["accent"], width=2,
+                      dash=(5, 3), arrow="last", tags="ov")
+
+    def update_region(self, force=False):
+        d = self.diagram
+        x1, y1, x2, y2 = d.bounds()
+        lw = max(2600, x2 + 700)
+        lh = max(1800, y2 + 700)
+        z = self.zoom
+        region = (0, 0, int(lw * z), int(lh * z), z, self.show_grid, theme.C["name"])
+        if region != self._region or force:
+            self._region = region
+            self.canvas.configure(scrollregion=region[:4])
+            self.draw_grid(lw, lh)
+
+    def draw_grid(self, lw, lh):
+        c = self.canvas
+        c.delete("grid")
+        if self.show_grid:
+            z = self.zoom
+            C = theme.C
+            step = GRID
+            major = GRID * 5
+            skip_minor = z < 0.5
+            for x in range(0, int(lw) + 1, step):
+                is_major = x % major == 0
+                if skip_minor and not is_major:
+                    continue
+                c.create_line(x * z, 0, x * z, lh * z, fill=C["grid_major"] if is_major else C["grid"],
+                              tags="grid")
+            for y in range(0, int(lh) + 1, step):
+                is_major = y % major == 0
+                if skip_minor and not is_major:
+                    continue
+                c.create_line(0, y * z, lw * z, y * z, fill=C["grid_major"] if is_major else C["grid"],
+                              tags="grid")
+        c.tag_lower("grid")
+
+    def toggle_grid(self):
+        self.show_grid = not self.show_grid
+        self.redraw(full=True)
+
+    # -------------------------------------------------------------- zoom
+    def set_zoom(self, z, at=None):
+        z = max(MIN_ZOOM, min(MAX_ZOOM, z))
+        old = self.zoom
+        if abs(z - old) < 1e-6:
+            return
+        c = self.canvas
+        vw, vh = c.winfo_width(), c.winfo_height()
+        ax, ay = at if at else (vw / 2, vh / 2)
+        lx, ly = c.canvasx(ax) / old, c.canvasy(ay) / old
+        self.diagram.zoom = z
+        self.redraw(full=True)
+        region = c.cget("scrollregion").split()
+        rw, rh = float(region[2]), float(region[3])
+        c.xview_moveto(max(0, (lx * z - ax) / rw))
+        c.yview_moveto(max(0, (ly * z - ay) / rh))
+        self.app.zoom_changed(z)
+
+    def zoom_fit(self):
+        d = self.diagram
+        if not d.shapes:
+            self.set_zoom(1.0)
+            return
+        x1, y1, x2, y2 = d.bounds()
+        c = self.canvas
+        vw, vh = max(200, c.winfo_width()), max(200, c.winfo_height())
+        z = min((vw - 80) / max(1, x2 - x1), (vh - 80) / max(1, y2 - y1), 1.5)
+        self.set_zoom(max(MIN_ZOOM, z))
+        region = c.cget("scrollregion").split()
+        rw, rh = float(region[2]), float(region[3])
+        z = self.zoom
+        c.xview_moveto(max(0, (x1 * z - 40) / rw))
+        c.yview_moveto(max(0, (y1 * z - 40) / rh))
+
+    def on_wheel(self, e):
+        if getattr(e, "num", 0) == 4:
+            d = 1
+        elif getattr(e, "num", 0) == 5:
+            d = -1
+        else:
+            d = 1 if e.delta > 0 else -1
+        if e.state & 0x4:                       # Ctrl: zoom
+            self.set_zoom(self.zoom * (1.1 ** d), at=(e.x, e.y))
+        elif e.state & 0x1:                     # Shift: sideways
+            self.canvas.xview_scroll(-d * 3, "units")
+        else:
+            self.canvas.yview_scroll(-d * 3, "units")
+
+    # --------------------------------------------------------- selection
+    def select(self, objs):
+        self.selection = list(objs)
+        self.draw_ov()
+        self.redraw()
+        self.app.selection_changed()
+
+    def select_all(self):
+        self.select(list(self.diagram.shapes) + list(self.diagram.links))
+
+    def shapes_selected(self):
+        return [s for s in self.selection if isinstance(s, Shape)]
+
+    # ------------------------------------------------------------- mouse
+    def _handle_at(self, x, y):
+        if len(self.selection) != 1 or not isinstance(self.selection[0], Shape):
+            return None
+        s, z = self.selection[0], self.zoom
+        r = 7 / z
+        for name, (hx, hy) in s.handles().items():
+            if abs(x - hx) <= r and abs(y - hy) <= r:
+                return name
+        return None
+
+    def _link_handle_at(self, x, y):
+        if len(self.selection) != 1 or not isinstance(self.selection[0], Link):
+            return None
+        l = self.selection[0]
+        if self.diagram.dtype == "sequence" or l.src == l.dst:
+            return None
+        r = 7 / self.zoom
+        for i, b in enumerate(l.bends):
+            if abs(x - b[0]) <= r and abs(y - b[1]) <= r:
+                return ("bend", i)
+        pts = self.diagram.link_points(l)
+        for i, (a, b) in enumerate(zip(pts, pts[1:])):
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            if abs(x - mx) <= r and abs(y - my) <= r:
+                return ("add", i)
+        return None
+
+    def on_press(self, ev):
+        self.canvas.focus_set()
+        self.end_inline(True)
+        x, y = self.pos(ev)
+        shift = bool(ev.state & 0x1)
+        d = self.diagram
+        tool = self.tool
+        if tool.startswith("s:"):
+            self.drag = {"type": "place", "kind": tool[2:], "x0": x, "y0": y, "x1": x, "y1": y,
+                         "moved": False}
+            return
+        if tool.startswith("l:"):
+            self._link_press(tool[2:], x, y)
+            return
+
+        lh = self._link_handle_at(x, y)
+        if lh:
+            link = self.selection[0]
+            self._drag_id += 1
+            self.app.touch(("bend", self._drag_id))
+            if lh[0] == "add":
+                link.bends.insert(lh[1], [self.snap(x), self.snap(y)])
+                lh = ("bend", lh[1])
+            self.drag = {"type": "bend", "link": link, "i": lh[1], "moved": True}
+            self.redraw()
+            return
+        hn = self._handle_at(x, y)
+        if hn:
+            s = self.selection[0]
+            self.drag = {"type": "resize", "shape": s, "h": hn, "moved": False,
+                         "orig": (s.x, s.y, s.w, s.h), "x0": x, "y0": y}
+            return
+        s = d.shape_at(x, y)
+        if s is not None:
+            if shift:
+                if s in self.selection:
+                    self.selection.remove(s)
+                else:
+                    self.selection.append(s)
+                self.select(self.selection)
+                self.drag = None
+                return
+            if s not in self.selection:
+                self.select([s])
+            self._start_move(s, x, y)
+            return
+        l = d.link_at(x, y)
+        if l is not None:
+            if shift:
+                if l in self.selection:
+                    self.selection.remove(l)
+                else:
+                    self.selection.append(l)
+                self.select(self.selection)
+            else:
+                self.select([l])
+            if d.dtype == "sequence":
+                self.drag = {"type": "message", "link": l, "moved": False, "x0": x, "y0": y}
+            return
+        if not shift:
+            self.select([])
+        self.drag = {"type": "band", "x0": x, "y0": y, "x1": x, "y1": y, "shift": shift,
+                     "base": list(self.selection)}
+
+    def _start_move(self, pressed, x, y):
+        d = self.diagram
+        moving = []
+        for s in self.shapes_selected():
+            moving.append(s)
+            if SHAPE_KINDS[s.kind].get("container"):
+                for ch in d.children_of(s):
+                    if ch not in moving:
+                        moving.append(ch)
+        ids = {s.id for s in moving}
+        bends = [(l, [list(b) for b in l.bends]) for l in d.links
+                 if l.bends and l.src in ids and l.dst in ids]
+        self.drag = {"type": "move", "x0": x, "y0": y, "moved": False, "pressed": pressed,
+                     "shapes": [(s, s.x, s.y) for s in moving], "bends": bends,
+                     "ids": ids}
+
+    def on_drag(self, ev):
+        dr = self.drag
+        if not dr:
+            if self.pending:
+                self.on_motion(ev)
+            return
+        x, y = self.pos(ev)
+        t = dr["type"]
+        z = self.zoom
+        if t == "place":
+            if not dr["moved"] and math.hypot(x - dr["x0"], y - dr["y0"]) * z < 6:
+                return
+            dr["moved"] = True
+            dr["x1"], dr["y1"] = self.snap(x), self.snap(y)
+            self.draw_ov()
+        elif t == "band":
+            dr["x1"], dr["y1"] = x, y
+            self.draw_ov()
+        elif t == "move":
+            if not dr["moved"]:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < 3:
+                    return
+                dr["moved"] = True
+                self._drag_id += 1
+                self.app.touch(("drag", self._drag_id))
+            self._do_move(dr, x, y, ev)
+        elif t == "resize":
+            if not dr["moved"]:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < 3:
+                    return
+                dr["moved"] = True
+                self._drag_id += 1
+                self.app.touch(("resize", self._drag_id))
+            self._do_resize(dr, x, y)
+        elif t == "message":
+            if not dr["moved"]:
+                if abs(y - dr["y0"]) * z < 3:
+                    return
+                dr["moved"] = True
+                self._drag_id += 1
+                self.app.touch(("msg", self._drag_id))
+            dr["link"].y = max(0, self.snap(y))
+            self.redraw()
+        elif t == "bend":
+            dr["link"].bends[dr["i"]] = [self.snap(x), self.snap(y)]
+            self.redraw()
+        elif t == "link":
+            if self.pending:
+                self.pending["mx"], self.pending["my"] = x, y
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z > 6:
+                    dr["moved"] = True
+                self._update_hover(x, y)
+                self.draw_ov()
+
+    def _do_move(self, dr, x, y, ev):
+        dx, dy = x - dr["x0"], y - dr["y0"]
+        pressed = dr["pressed"]
+        ox, oy = [(sx, sy) for s, sx, sy in dr["shapes"] if s is pressed][0]
+        nx, ny = self.snap(ox + dx), self.snap(oy + dy)
+        ddx, ddy = nx - ox, ny - oy
+        self.guides = []
+        if self.guides_on and not (ev.state & ALT_MASK):
+            ddx, ddy = self._apply_guides(dr, ddx, ddy)
+        lo_x = min(sx for _, sx, _ in dr["shapes"])
+        lo_y = min(sy for _, _, sy in dr["shapes"])
+        ddx, ddy = max(ddx, -lo_x), max(ddy, -lo_y)
+        for s, sx, sy in dr["shapes"]:
+            s.x, s.y = sx + ddx, sy + ddy
+        for l, orig in dr["bends"]:
+            l.bends = [[b[0] + ddx, b[1] + ddy] for b in orig]
+        self.redraw()
+
+    def _apply_guides(self, dr, ddx, ddy):
+        """Snap the moved group to the edges / centres of other shapes."""
+        shapes = dr["shapes"]
+        x1 = min(sx for _, sx, _ in shapes) + ddx
+        y1 = min(sy for _, _, sy in shapes) + ddy
+        x2 = max(sx + s.w for s, sx, _ in shapes) + ddx
+        y2 = max(sy + s.h for s, _, sy in shapes) + ddy
+        mine_x = [x1, (x1 + x2) / 2, x2]
+        mine_y = [y1, (y1 + y2) / 2, y2]
+        thr = 6 / self.zoom
+        best_x = best_y = None
+        for o in self.diagram.shapes:
+            if o.id in dr["ids"]:
+                continue
+            for tx in (o.x, o.x + o.w / 2, o.x + o.w):
+                for mx in mine_x:
+                    if abs(tx - mx) <= thr and (best_x is None or abs(tx - mx) < abs(best_x[0])):
+                        best_x = (tx - mx, tx, o)
+            for ty in (o.y, o.y + o.h / 2, o.y + o.h):
+                for my in mine_y:
+                    if abs(ty - my) <= thr and (best_y is None or abs(ty - my) < abs(best_y[0])):
+                        best_y = (ty - my, ty, o)
+        if best_x:
+            ddx += best_x[0]
+            o = best_x[2]
+            self.guides.append(("x", best_x[1], min(y1 + (best_y[0] if best_y else 0), o.y) - 10,
+                                max(y2 + (best_y[0] if best_y else 0), o.y + o.h) + 10))
+        if best_y:
+            ddy += best_y[0]
+            o = best_y[2]
+            self.guides.append(("y", best_y[1], min(x1 + (best_x[0] if best_x else 0), o.x) - 10,
+                                max(x2 + (best_x[0] if best_x else 0), o.x + o.w) + 10))
+        return ddx, ddy
+
+    def _do_resize(self, dr, x, y):
+        s, h = dr["shape"], dr["h"]
+        x0, y0, w0, h0 = dr["orig"]
+        right, bottom = x0 + w0, y0 + h0
+        small = 4 if s.kind in ("fork", "activation") else 24
+        mx, my = self.snap(x), self.snap(y)
+        nx, ny, nw, nh = x0, y0, w0, h0
+        if "e" in h:
+            nw = max(small, mx - x0)
+        if "w" in h:
+            nx = min(mx, right - small)
+            nw = right - nx
+        if "s" in h:
+            nh = max(small, my - y0)
+        if "n" in h:
+            ny = min(my, bottom - small)
+            nh = bottom - ny
+        s.x, s.y, s.w, s.h = max(0, nx), max(0, ny), nw, nh
+        self.redraw()
+        self.app.geometry_changed(s)
+
+    def on_release(self, ev):
+        dr = self.drag
+        self.drag = None
+        x, y = self.pos(ev)
+        self.guides = []
+        if not dr:
+            return
+        t = dr["type"]
+        if t == "place":
+            self._finish_place(dr)
+        elif t == "band":
+            self._finish_band(dr)
+        elif t == "link":
+            if dr.get("moved"):
+                self._finish_link(self.diagram.shape_at(x, y), x, y)
+            self.redraw()
+        elif t in ("move", "resize", "message", "bend"):
+            self.redraw()
+            if dr.get("moved"):
+                self.app.edit_finished()
+
+    # ------------------------------------------------------- new shapes
+    def _finish_place(self, dr):
+        kind = dr["kind"]
+        info = SHAPE_KINDS[kind]
+        d = self.diagram
+        self.app.touch()
+        if dr["moved"] and not info.get("fixed"):
+            x1, x2 = sorted((dr["x0"], dr["x1"]))
+            y1, y2 = sorted((dr["y0"], dr["y1"]))
+            x1, x2, y1, y2 = (self.snap(v) for v in (x1, x2, y1, y2))
+            shape = d.add_shape(kind, x1, y1, max(20, x2 - x1), max(8, y2 - y1))
+        else:
+            w, h = info["w"], info["h"]
+            shape = d.add_shape(kind, self.snap(dr["x0"] - w / 2), self.snap(dr["y0"] - h / 2))
+        self.select([shape])
+        self.app.structure_changed()
+        if not self.sticky:
+            self.app.set_tool("select")
+        if info.get("named"):
+            self.after(30, lambda: self.begin_rename(shape))
+
+    def _finish_band(self, dr):
+        x1, x2 = sorted((dr["x0"], dr["x1"]))
+        y1, y2 = sorted((dr["y0"], dr["y1"]))
+        d = self.diagram
+        if (x2 - x1) * self.zoom < 4 and (y2 - y1) * self.zoom < 4:
+            self.draw_ov()
+            return
+        chosen = list(dr["base"]) if dr["shift"] else []
+        for s in d.shapes:
+            inside = s.x >= x1 and s.y >= y1 and s.x + s.w <= x2 and s.y + s.h <= y2
+            touch = not (s.x + s.w < x1 or s.x > x2 or s.y + s.h < y1 or s.y > y2)
+            container = SHAPE_KINDS[s.kind].get("container")
+            if (inside if container else touch) and s not in chosen:
+                chosen.append(s)
+        ids = {s.id for s in chosen if isinstance(s, Shape)}
+        for l in d.links:
+            if l.src in ids and l.dst in ids and l not in chosen:
+                chosen.append(l)
+        self.select(chosen)
+
+    # ------------------------------------------------------------- links
+    def _link_press(self, kind, x, y):
+        s = self.diagram.shape_at(x, y)
+        if self.pending is not None:
+            self._finish_link(s, x, y)
+            return
+        if s is None:
+            self.app.set_status("Click an element to start the %s." % LINK_KINDS[kind]["title"].lower())
+            return
+        self.pending = {"src": s, "kind": kind, "mx": x, "my": y}
+        self.drag = {"type": "link", "x0": x, "y0": y, "moved": False}
+        self.app.set_status("Release on the target element, or click it. Esc cancels.")
+        self.draw_ov()
+
+    def _update_hover(self, x, y):
+        s = self.diagram.shape_at(x, y)
+        if s is None:
+            self.hover = None
+            return
+        ok = can_link(self.diagram.dtype, self.pending["kind"], self.pending["src"], s)
+        self.hover = (s, ok)
+
+    def _finish_link(self, target, x, y):
+        pend = self.pending
+        self.pending = None
+        self.hover = None
+        if pend is None:
+            return
+        kind, src = pend["kind"], pend["src"]
+        d = self.diagram
+        if target is None:
+            self.app.set_status("No element there - link cancelled.")
+            self.draw_ov()
+            return
+        if not can_link(d.dtype, kind, src, target):
+            self.app.set_status("A %s cannot connect these two elements." % LINK_KINDS[kind]["title"].lower())
+            self.draw_ov()
+            return
+        self.app.touch()
+        link = d.add_link(kind, src, target, y=self.snap(y))
+        self.select([link])
+        self.app.structure_changed()
+        if not self.sticky:
+            self.app.set_tool("select")
+        else:
+            self.app.set_status("Link created. Pick the next source element.")
+
+    def on_motion(self, ev):
+        x, y = self.pos(ev)
+        self.app.set_cursor_pos((x, y))
+        if self.pending:
+            self.pending["mx"], self.pending["my"] = x, y
+            self._update_hover(x, y)
+            self.draw_ov()
+            return
+        if self.tool != "select":
+            return
+        cur = ""
+        hn = self._handle_at(x, y)
+        if hn:
+            cur = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
+                   "e": "sb_h_double_arrow", "w": "sb_h_double_arrow"}.get(hn, "sizing")
+        elif self._link_handle_at(x, y):
+            cur = "dotbox"
+        else:
+            s = self.diagram.shape_at(x, y)
+            if s is not None and s in self.selection:
+                cur = "fleur"
+            elif s is not None or self.diagram.link_at(x, y):
+                cur = "hand2"
+        self._set_cursor(cur)
+
+    def on_double(self, ev):
+        # Tk delivers a quick second click at the same spot ONLY as <Double-Button-1>,
+        # so with a drawing tool active it must still count as an ordinary press.
+        if self.tool != "select":
+            self.on_press(ev)
+            return
+        x, y = self.pos(ev)
+        lh = self._link_handle_at(x, y)
+        if lh and lh[0] == "bend":
+            self.app.touch()
+            del self.selection[0].bends[lh[1]]
+            self.redraw()
+            return
+        s = self.diagram.shape_at(x, y)
+        if s is not None:
+            self.select([s])
+            self.begin_rename(s)
+            return
+        l = self.diagram.link_at(x, y)
+        if l is not None:
+            self.select([l])
+            self.begin_rename(l)
+
+    # ----------------------------------------------------------- renaming
+    def _name_spot(self, s):
+        x, y, w, h = s.x, s.y, s.w, s.h
+        k = s.kind
+        if k in CLASS_LIKE:
+            head, stereo, _ = class_layout(s)
+            return (x + w / 2, y + head - 14, max(90, w - 16))
+        if k == "actor":
+            return (x + w / 2, y + h - 11, max(90, w))
+        if k == "lifeline":
+            return (x + w / 2, y + min(36, h) / 2, max(90, w - 10))
+        if k == "boundary":
+            return (x + w / 2, y + 14, max(110, w / 2))
+        if k == "fragment":
+            return (x + 30, y + 10, 70)
+        if k == "state" and any((s.entry, s.doact, s.exit)):
+            return (x + w / 2, y + 16, max(90, w - 16))
+        return (x + w / 2, y + h / 2, max(90, w - 16))
+
+    def begin_rename(self, obj):
+        self.end_inline(True)
+        if self.diagram is None:
+            return
+        C = theme.C
+        z = self.zoom
+        if isinstance(obj, Shape):
+            if obj.kind == "note":
+                self.app.focus_properties()
+                return
+            if not SHAPE_KINDS[obj.kind].get("named"):
+                return
+            cx, cy, w = self._name_spot(obj)
+            attr = "name"
+        else:
+            if obj.kind in ("include", "extend"):
+                return
+            pts = self.diagram.link_points(obj)
+            cx, cy = label_anchor(pts)
+            cy -= 11
+            w = 130
+            attr = "label"
+        value = getattr(obj, attr)
+        var = tk.StringVar(value=value)
+        e = tk.Entry(self.canvas, textvariable=var, justify="center", bd=0, relief="flat",
+                     bg=C["entry"], fg=C["text"], insertbackground=C["text"],
+                     highlightthickness=2, highlightbackground=C["accent"],
+                     highlightcolor=C["accent"], font=theme.font(13 * z, "bold"))
+        win = self.canvas.create_window(cx * z, cy * z, window=e, width=w * z, tags="inline")
+        self.inline = {"entry": e, "win": win, "obj": obj, "attr": attr, "var": var}
+        e.focus_force()
+        e.select_range(0, "end")
+        e.icursor("end")
+        e.bind("<Return>", lambda ev: self.end_inline(True))
+        e.bind("<Escape>", lambda ev: (self.end_inline(False), "break")[1])
+        e.bind("<FocusOut>", lambda ev: self.end_inline(True))
+
+    def end_inline(self, commit):
+        inl = self.inline
+        if not inl:
+            return
+        self.inline = None
+        try:
+            value = inl["var"].get()
+        except tk.TclError:
+            value = None
+        self.canvas.delete("inline")
+        try:
+            inl["entry"].destroy()
+        except tk.TclError:
+            pass
+        if commit and value is not None and value != getattr(inl["obj"], inl["attr"]):
+            self.app.set_attr(inl["obj"], inl["attr"], value)
+            self.app.edit_finished()
+        self.canvas.focus_set()
+
+    def rename_selected(self):
+        if len(self.selection) == 1:
+            self.begin_rename(self.selection[0])
+
+    # ------------------------------------------------------------ editing
+    def delete_selected(self):
+        if not self.selection or self.inline:
+            return
+        self.app.touch()
+        d = self.diagram
+        for o in list(self.selection):
+            if isinstance(o, Shape):
+                if o in d.shapes:
+                    d.remove_shape(o)
+            elif o in d.links:
+                d.remove_link(o)
+        self.selection = []
+        self.redraw()
+        self.app.selection_changed()
+        self.app.structure_changed()
+
+    def nudge(self, dx, dy, big):
+        shapes = self.shapes_selected()
+        if not shapes or self.inline:
+            return
+        step = 10 if big else 1
+        self.app.touch("nudge")
+        for s in shapes:
+            s.x = max(0, s.x + dx * step)
+            s.y = max(0, s.y + dy * step)
+        self.redraw()
+        self.app.geometry_changed(shapes[0])
+
+    def copy(self):
+        shapes = self.shapes_selected()
+        if not shapes:
+            return False
+        ids = {s.id for s in shapes}
+        links = [l for l in self.diagram.links if l.src in ids and l.dst in ids]
+        self.app.clipboard = {"shapes": [s.to_dict() for s in shapes],
+                              "links": [l.to_dict() for l in links],
+                              "dtype": self.diagram.dtype, "n": 0}
+        return True
+
+    def cut(self):
+        if self.copy():
+            self.delete_selected()
+
+    def paste(self):
+        clip = self.app.clipboard
+        if not clip:
+            return
+        d = self.diagram
+        allowed = model.DIAGRAM_TYPES[d.dtype]["shapes"] + model.COMMON_SHAPES
+        if any(sd["kind"] not in allowed for sd in clip["shapes"]):
+            self.app.set_status("These elements do not belong in a %s." % model.DIAGRAM_TYPES[d.dtype]["title"].lower())
+            return
+        self.app.touch()
+        clip["n"] += 1
+        off = 30 * clip["n"]
+        idmap, new = {}, []
+        for sd in clip["shapes"]:
+            nd = copy.deepcopy(sd)
+            nd["id"] = d.next_id
+            d.next_id += 1
+            idmap[sd["id"]] = nd["id"]
+            nd["x"], nd["y"] = sd["x"] + off, sd["y"] + off
+            s = Shape.from_dict(nd)
+            d.shapes.append(s)
+            new.append(s)
+        for ld in clip["links"]:
+            nd = copy.deepcopy(ld)
+            nd["id"] = d.next_id
+            d.next_id += 1
+            nd["src"], nd["dst"] = idmap[ld["src"]], idmap[ld["dst"]]
+            nd["bends"] = [[b[0] + off, b[1] + off] for b in ld["bends"]]
+            nd["y"] = ld["y"] + off
+            l = Link.from_dict(nd)
+            d.links.append(l)
+            new.append(l)
+        self.select(new)
+        self.app.structure_changed()
+
+    def duplicate(self):
+        if self.copy():
+            self.paste()
+
+    def z_order(self, front):
+        shapes = self.shapes_selected()
+        if not shapes:
+            return
+        self.app.touch()
+        d = self.diagram
+        for s in shapes:
+            d.shapes.remove(s)
+        d.shapes = (d.shapes + shapes) if front else (shapes + d.shapes)
+        self.redraw()
+
+    def align(self, mode):
+        shapes = [s for s in self.shapes_selected()]
+        if len(shapes) < 2:
+            return
+        self.app.touch()
+        if mode == "left":
+            v = min(s.x for s in shapes)
+            for s in shapes:
+                s.x = v
+        elif mode == "right":
+            v = max(s.x + s.w for s in shapes)
+            for s in shapes:
+                s.x = v - s.w
+        elif mode == "hcenter":
+            v = (min(s.x for s in shapes) + max(s.x + s.w for s in shapes)) / 2
+            for s in shapes:
+                s.x = v - s.w / 2
+        elif mode == "top":
+            v = min(s.y for s in shapes)
+            for s in shapes:
+                s.y = v
+        elif mode == "bottom":
+            v = max(s.y + s.h for s in shapes)
+            for s in shapes:
+                s.y = v - s.h
+        elif mode == "vcenter":
+            v = (min(s.y for s in shapes) + max(s.y + s.h for s in shapes)) / 2
+            for s in shapes:
+                s.y = v - s.h / 2
+        elif mode in ("hdist", "vdist") and len(shapes) > 2:
+            horiz = mode == "hdist"
+            shapes.sort(key=lambda s: s.x if horiz else s.y)
+            first, last = shapes[0], shapes[-1]
+            total = (last.x + last.w - first.x) if horiz else (last.y + last.h - first.y)
+            sizes = sum((s.w if horiz else s.h) for s in shapes)
+            gap = (total - sizes) / (len(shapes) - 1)
+            pos = (first.x if horiz else first.y)
+            for s in shapes:
+                if horiz:
+                    s.x = pos
+                    pos += s.w + gap
+                else:
+                    s.y = pos
+                    pos += s.h + gap
+        for s in shapes:
+            s.x, s.y = max(0, s.x), max(0, s.y)
+        self.redraw()
+        self.app.edit_finished()
+
+    # -------------------------------------------------------- context menu
+    def on_context(self, ev):
+        x, y = self.pos(ev)
+        self.canvas.focus_set()
+        s = self.diagram.shape_at(x, y)
+        l = None if s else self.diagram.link_at(x, y)
+        obj = s or l
+        if obj is not None and obj not in self.selection:
+            self.select([obj])
+        m = self.menu
+        m.delete(0, "end")
+        has_sel = bool(self.selection)
+        if has_sel:
+            m.add_command(label="Rename", accelerator="F2", command=self.rename_selected)
+            m.add_separator()
+            m.add_command(label="Cut", accelerator="Ctrl+X", command=self.cut)
+            m.add_command(label="Copy", accelerator="Ctrl+C", command=self.copy)
+        if self.app.clipboard:
+            m.add_command(label="Paste", accelerator="Ctrl+V", command=self.paste)
+        if has_sel:
+            m.add_command(label="Duplicate", accelerator="Ctrl+D", command=self.duplicate)
+            m.add_command(label="Delete", accelerator="Del", command=self.delete_selected)
+            if self.shapes_selected():
+                m.add_separator()
+                m.add_command(label="Bring to front", command=lambda: self.z_order(True))
+                m.add_command(label="Send to back", command=lambda: self.z_order(False))
+            if len(self.selection) == 1 and isinstance(self.selection[0], Link) and self.selection[0].bends:
+                m.add_command(label="Straighten line", command=lambda: self.app.clear_bends(self.selection[0]))
+            m.add_separator()
+        m.add_command(label="Select all", accelerator="Ctrl+A", command=self.select_all)
+        m.add_command(label="Fit to window", command=self.zoom_fit)
+        m.tk_popup(ev.x_root, ev.y_root)
