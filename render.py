@@ -7,12 +7,16 @@ file, so the exported picture looks like the screen.
 import math
 from xml.sax.saxutils import escape
 
+import model
 import theme
 from model import (CLASS_LIKE, LINK_KINDS, SHAPE_KINDS, class_layout,
                    link_heads, link_text, state_lines)
 
 NORMAL = 13
 SMALL = 11.5
+# When the normal text size would be drawn smaller than this many pixels it is unreadable
+# mush, so the canvas draws all text as thin bars ("greeking", like map and design tools do when zoomed out).
+MIN_TEXT_PX = 7.5
 
 
 # ---------------------------------------------------------------- painters
@@ -65,8 +69,48 @@ class TkPainter:
         self.c.create_polygon([v * z for v in pts], smooth=True, fill=fill,
                               outline=outline, width=self._w(width), tags=self.tag)
 
+    def _greek(self, x, y, s, size, style, color, anchor, width, justify):
+        """Draw text too small to read as crisp vector bars of the same extent."""
+        z, bold = self.z, "bold" in style
+        k = size / NORMAL                        # model.MEASURE measures the NORMAL size
+        lines = []
+        for part in s.split("\n"):
+            if not width:
+                lines.append(part)
+                continue
+            cur = ""
+            for w in part.split(" "):
+                trial = (cur + " " + w).strip()
+                if cur and model.MEASURE(trial, bold) * k > width:
+                    lines.append(cur)
+                    cur = w
+                else:
+                    cur = trial
+            lines.append(cur)
+        widths = [model.MEASURE(l, bold) * k for l in lines]
+        if not widths or max(widths) * z < 3:
+            return
+        lh = size * 1.25
+        bw, bh = max(widths), lh * len(lines)
+        ax = anchor[-1] if anchor != "center" and anchor[-1] in "we" else ""
+        ay = anchor[0] if anchor != "center" and anchor[0] in "ns" else ""
+        left = x if ax == "w" else (x - bw if ax == "e" else x - bw / 2)
+        top = y if ay == "n" else (y - bh if ay == "s" else y - bh / 2)
+        col = theme.mix(color, theme.C["canvas"], 0.5)
+        thick = max(1.0, round(size * z * 0.38))
+        for i, (line, lw) in enumerate(zip(lines, widths)):
+            if not line.strip():
+                continue
+            x0 = left if justify == "left" else left + (bw - lw) / 2
+            yy = (top + (i + 0.5) * lh) * z
+            self.c.create_line(x0 * z, yy, (x0 + lw) * z, yy, fill=col, width=thick,
+                               capstyle="round", tags=self.tag)
+
     def text(self, x, y, s, size=NORMAL, style="", color="#000", anchor="center",
              width=None, justify="center"):
+        if NORMAL * self.z < MIN_TEXT_PX:    # one decision per zoom level: all text or none
+            self._greek(x, y, s, size, style, color, anchor, width, justify)
+            return
         kw = {}
         if width:
             kw["width"] = width * self.z

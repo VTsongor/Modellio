@@ -60,6 +60,14 @@ def shade(h, f):
     return "#%02x%02x%02x" % (min(r, 255), min(g, 255), min(b, 255))
 
 
+def mix(a, b, t):
+    """Colour t of the way from a to b (t=0 -> a, t=1 -> b)."""
+    ra, ga, ba = hex_to_rgb(a)
+    rb, gb, bb = hex_to_rgb(b)
+    return "#%02x%02x%02x" % (int(ra + (rb - ra) * t), int(ga + (gb - ga) * t),
+                              int(ba + (bb - ba) * t))
+
+
 def text_on(fill, default):
     """Readable text colour for a custom fill colour."""
     try:
