@@ -14,9 +14,6 @@ from model import (CLASS_LIKE, LINK_KINDS, SHAPE_KINDS, class_layout,
 
 NORMAL = 13
 SMALL = 11.5
-# When the normal text size would be drawn smaller than this many pixels it is unreadable
-# mush, so the canvas draws all text as thin bars ("greeking", like map and design tools do when zoomed out).
-MIN_TEXT_PX = 7.5
 
 
 # ---------------------------------------------------------------- painters
@@ -69,52 +66,14 @@ class TkPainter:
         self.c.create_polygon([v * z for v in pts], smooth=True, fill=fill,
                               outline=outline, width=self._w(width), tags=self.tag)
 
-    def _greek(self, x, y, s, size, style, color, anchor, width, justify):
-        """Draw text too small to read as crisp vector bars of the same extent."""
-        z, bold = self.z, "bold" in style
-        k = size / NORMAL                        # model.MEASURE measures the NORMAL size
-        lines = []
-        for part in s.split("\n"):
-            if not width:
-                lines.append(part)
-                continue
-            cur = ""
-            for w in part.split(" "):
-                trial = (cur + " " + w).strip()
-                if cur and model.MEASURE(trial, bold) * k > width:
-                    lines.append(cur)
-                    cur = w
-                else:
-                    cur = trial
-            lines.append(cur)
-        widths = [model.MEASURE(l, bold) * k for l in lines]
-        if not widths or max(widths) * z < 3:
-            return
-        lh = size * 1.25
-        bw, bh = max(widths), lh * len(lines)
-        ax = anchor[-1] if anchor != "center" and anchor[-1] in "we" else ""
-        ay = anchor[0] if anchor != "center" and anchor[0] in "ns" else ""
-        left = x if ax == "w" else (x - bw if ax == "e" else x - bw / 2)
-        top = y if ay == "n" else (y - bh if ay == "s" else y - bh / 2)
-        col = theme.mix(color, theme.C["canvas"], 0.5)
-        thick = max(1.0, round(size * z * 0.38))
-        for i, (line, lw) in enumerate(zip(lines, widths)):
-            if not line.strip():
-                continue
-            x0 = left if justify == "left" else left + (bw - lw) / 2
-            yy = (top + (i + 0.5) * lh) * z
-            self.c.create_line(x0 * z, yy, (x0 + lw) * z, yy, fill=col, width=thick,
-                               capstyle="round", tags=self.tag)
-
     def text(self, x, y, s, size=NORMAL, style="", color="#000", anchor="center",
              width=None, justify="center"):
-        if NORMAL * self.z < MIN_TEXT_PX:    # one decision per zoom level: all text or none
-            self._greek(x, y, s, size, style, color, anchor, width, justify)
+        if size * self.z < 4:        # smaller than a few pixels: nothing to see anyway
             return
         kw = {}
         if width:
             kw["width"] = width * self.z
-        self.c.create_text(x * self.z, y * self.z, text=s, font=theme.font(size * self.z, style),
+        self.c.create_text(x * self.z, y * self.z, text=s, font=theme.font(size * self.z, style, raw=True),
                            fill=color, anchor=anchor, justify=justify,
                            tags=self.tag, **kw)
 
@@ -449,24 +408,26 @@ def draw_overlay(canvas, z, diagram, selection, C, extra=None):
     def px(v):
         return v * z
 
+    k3, k4 = theme.px(3), theme.px(4)
+
     for s in selection:
         if isinstance(s, Shape):
-            c.create_rectangle(px(s.x) - 3, px(s.y) - 3, px(s.x + s.w) + 3, px(s.y + s.h) + 3,
+            c.create_rectangle(px(s.x) - k3, px(s.y) - k3, px(s.x + s.w) + k3, px(s.y + s.h) + k3,
                                outline=acc, dash=(4, 3), tags="ov")
     if len(selection) == 1 and isinstance(selection[0], Shape):
         for name, (hx, hy) in selection[0].handles().items():
-            c.create_rectangle(px(hx) - 4, px(hy) - 4, px(hx) + 4, px(hy) + 4,
+            c.create_rectangle(px(hx) - k4, px(hy) - k4, px(hx) + k4, px(hy) + k4,
                                fill=C["panel"], outline=acc, width=1.5, tags="ov")
     if len(selection) == 1 and not isinstance(selection[0], Shape):
         l = selection[0]
         if diagram.dtype != "sequence" and l.src != l.dst:
             pts = diagram.link_points(l)
             for i, b in enumerate(l.bends):
-                c.create_rectangle(px(b[0]) - 4, px(b[1]) - 4, px(b[0]) + 4, px(b[1]) + 4,
+                c.create_rectangle(px(b[0]) - k4, px(b[1]) - k4, px(b[0]) + k4, px(b[1]) + k4,
                                    fill=acc, outline=C["panel"], tags="ov")
             for a, b in zip(pts, pts[1:]):
                 mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-                c.create_oval(px(mx) - 4, px(my) - 4, px(mx) + 4, px(my) + 4,
+                c.create_oval(px(mx) - k4, px(my) - k4, px(mx) + k4, px(my) + k4,
                               fill=C["panel"], outline=acc, tags="ov")
     if extra:
         extra(c, z)

@@ -30,6 +30,13 @@ python3 main.py                  # or: ./run.sh
 
 Open `examples/webshop.json` (File > Open) to see one finished diagram of every type.
 
+**Sharp display / display scaling.** The diagram canvas is vector drawing (not pictures), so
+text and shapes stay sharp at every zoom level. On Windows the program declares itself
+DPI-aware, so 125 % / 150 % display scaling no longer bitmap-stretches the window (the usual
+cause of blurry text); the whole interface is scaled to match instead. If the size is wrong,
+force a scale factor, e.g. in a terminal: `set UML_SCALE=1.5` and then `python main.py`
+(Linux: `UML_SCALE=1.5 python3 main.py`).
+
 ## Using it
 
 * **Add elements**: pick one in the *palette* (grouped, collapsible) or in the *Insert* menu, then

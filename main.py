@@ -5,6 +5,7 @@ Run with:  python main.py      (Windows: python main.py or py main.py)
 """
 import json
 import os
+import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -30,10 +31,12 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title(APP_NAME)
-        w, h = min(1440, root.winfo_screenwidth() - 80), min(880, root.winfo_screenheight() - 100)
+        theme.init_fonts(root)              # also detects the display scaling (theme.SCALE)
+        px = theme.px
+        w = min(px(1440), root.winfo_screenwidth() - 80)
+        h = min(px(880), root.winfo_screenheight() - 100)
         root.geometry("%dx%d+%d+%d" % (w, h, (root.winfo_screenwidth() - w) // 2, 30))
-        root.minsize(980, 600)
-        theme.init_fonts(root)
+        root.minsize(min(px(980), w), min(px(600), h))
         theme.set_theme("light")
         theme.apply_style(root)
         self._metrics()
@@ -49,7 +52,7 @@ class App:
         self.undo_stack, self.redo_stack = [], []
         self._last_tag, self._last_touch = None, 0.0
         self._tree_job = None
-        self.sizes = (250, 310)
+        self.sizes = (px(250), px(310))
         self.btn = {}
         self.view = None
         self.status = tk.StringVar(value=HINT_SELECT)
@@ -65,8 +68,9 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def _metrics(self):
-        self._f = tkfont.Font(root=self.root, font=theme.font(render.NORMAL))
-        self._fb = tkfont.Font(root=self.root, font=theme.font(render.NORMAL, "bold"))
+        # text is measured in diagram units (the 13 px font), independent of the display scale
+        self._f = tkfont.Font(root=self.root, font=theme.font(render.NORMAL, raw=True))
+        self._fb = tkfont.Font(root=self.root, font=theme.font(render.NORMAL, "bold", raw=True))
         model.LINE_H = self._f.metrics("linespace") + 3
         cache = {}
 
@@ -91,17 +95,18 @@ class App:
         self.btn = {}
         self.build_toolbar()
         self.build_statusbar()
-        main = tk.PanedWindow(self.root, orient="horizontal", sashwidth=7, bd=0,
+        px = theme.px
+        main = tk.PanedWindow(self.root, orient="horizontal", sashwidth=px(7), bd=0,
                               sashrelief="flat", bg=c["app"], opaqueresize=True)
         main.pack(fill="both", expand=True, padx=8, pady=(8, 0))
         self.main = main
-        left = tk.PanedWindow(main, orient="vertical", sashwidth=7, bd=0, sashrelief="flat",
+        left = tk.PanedWindow(main, orient="vertical", sashwidth=px(7), bd=0, sashrelief="flat",
                               bg=c["app"], opaqueresize=True)
         self.left = left
         self.explorer = Explorer(left, self)
         self.palette = Palette(left, self)
-        left.add(self.explorer, minsize=110, height=300, stretch="always")
-        left.add(self.palette, minsize=110, stretch="always")
+        left.add(self.explorer, minsize=px(110), height=px(300), stretch="always")
+        left.add(self.palette, minsize=px(110), stretch="always")
         center = tk.Frame(main, bg=c["panel"], highlightthickness=1,
                           highlightbackground=c["border"], highlightcolor=c["border"])
         self.tabbar = TabBar(center, self)
@@ -111,9 +116,9 @@ class App:
         self.view.show_grid = getattr(self, "_grid_on", True)
         self.view.snap_on = getattr(self, "_snap_on", True)
         self.props = PropertiesPanel(main, self)
-        main.add(left, minsize=170, width=self.sizes[0], stretch="never")
-        main.add(center, minsize=320, stretch="always")
-        main.add(self.props, minsize=230, width=self.sizes[1], stretch="never")
+        main.add(left, minsize=px(170), width=self.sizes[0], stretch="never")
+        main.add(center, minsize=px(320), stretch="always")
+        main.add(self.props, minsize=px(230), width=self.sizes[1], stretch="never")
         self.btn["grid"].set_active(self.view.show_grid)
         self.btn["snap"].set_active(self.view.snap_on)
         if not self.v_expl.get():            # keep panels hidden through a theme switch
@@ -566,7 +571,7 @@ class App:
             self.scroll_to(s)
 
     def scroll_to(self, s):
-        c, z = self.view.canvas, self.view.zoom
+        c, z = self.view.canvas, self.view.scale
         region = c.cget("scrollregion").split()
         if len(region) < 4:
             return
@@ -662,7 +667,7 @@ class App:
         top.grab_set()
         tk.Label(top, text="Predefined types", bg=c["panel"], fg=c["muted"],
                  font=theme.font(12, "bold")).grid(row=0, column=0, sticky="w")
-        tk.Label(top, text=",  ".join(PRIMITIVES), bg=c["panel"], fg=c["text"], wraplength=360,
+        tk.Label(top, text=",  ".join(PRIMITIVES), bg=c["panel"], fg=c["text"], wraplength=theme.px(360),
                  justify="left", anchor="w").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 10))
         tk.Label(top, text="Your own types (shown in every Type list)", bg=c["panel"], fg=c["muted"],
                  font=theme.font(12, "bold")).grid(row=2, column=0, sticky="w")
@@ -731,14 +736,14 @@ class App:
         if which == "left":
             w, on, width = self.left, self.v_expl.get(), self.sizes[0]
             if on:
-                m.add(w, before=m.panes()[0], minsize=170, width=width, stretch="never")
+                m.add(w, before=m.panes()[0], minsize=theme.px(170), width=width, stretch="never")
             else:
                 self.sizes = (w.winfo_width(), self.sizes[1])
                 m.forget(w)
         else:
             w, on, width = self.props, self.v_props.get(), self.sizes[1]
             if on:
-                m.add(w, minsize=230, width=width, stretch="never")
+                m.add(w, minsize=theme.px(230), width=width, stretch="never")
             else:
                 self.sizes = (self.sizes[0], w.winfo_width())
                 m.forget(w)
@@ -849,7 +854,24 @@ class App:
             self.root.destroy()
 
 
+def enable_hidpi():
+    """Tell Windows this program draws at the real screen resolution. Without this,
+    Windows stretches the whole window as a bitmap on 125 % / 150 % display scaling,
+    which makes everything blurry."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
+    enable_hidpi()
     tk_root = tk.Tk()
     App(tk_root)
     tk_root.mainloop()

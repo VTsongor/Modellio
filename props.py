@@ -221,7 +221,7 @@ class PropertiesPanel(tk.Frame):
         b = ttk.Button(body, text="Edit data types...", command=app.edit_types)
         b.grid(row=f.r, column=0, columnspan=2, sticky="w", pady=(6, 0))
         body = self._section("Tips")
-        tk.Label(body, justify="left", anchor="w", wraplength=250, bg=theme.C["panel"],
+        tk.Label(body, justify="left", anchor="w", wraplength=theme.px(250), bg=theme.C["panel"],
                  fg=theme.C["muted"], text=(
                      "Pick an element in the palette, then click the canvas "
                      "(or drag to size it).\nDrag from one element to another to "
@@ -393,5 +393,5 @@ class PropertiesPanel(tk.Frame):
             b.grid(row=f.r, column=0, columnspan=2, sticky="w", pady=(6, 0))
         elif d.dtype != "sequence" and l.src != l.dst:
             tk.Label(body, text="Tip: drag the dot in the middle of the selected line to bend it.",
-                     bg=theme.C["panel"], fg=theme.C["muted"], wraplength=250, justify="left",
+                     bg=theme.C["panel"], fg=theme.C["muted"], wraplength=theme.px(250), justify="left",
                      anchor="w").grid(row=f.r, column=0, columnspan=2, sticky="w", pady=(6, 0))

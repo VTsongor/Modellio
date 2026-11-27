@@ -584,6 +584,7 @@ def get(master, name, size=24, ink=None, bg=None):
     c = theme.C
     ink = ink or c["line"]
     bg = bg or c["panel"]
+    size = theme.px(size)                 # drawn at the real size of this display
     key = (name, size, ink, bg, c["name"])
     if key not in _cache:
         info = dict(c)

@@ -241,7 +241,7 @@ class ListEditor(tk.Frame):
         self.form.pack(fill="x", pady=(6, 0))
         if spec.get("hint"):
             tk.Label(self, text=spec["hint"], bg=c["panel"], fg=c["muted"], anchor="w",
-                     justify="left", font=theme.font(11), wraplength=250).pack(fill="x", pady=(4, 0))
+                     justify="left", font=theme.font(11), wraplength=theme.px(250)).pack(fill="x", pady=(4, 0))
         self.reload()
 
     # ---- list handling ----

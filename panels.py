@@ -306,7 +306,7 @@ class Palette(tk.Frame):
 
 
 class TabBar(tk.Frame):
-    MIN_W, PAD_W = 96, 70      # narrowest tab; width taken by icon, close button, margins
+    MIN_W, PAD_W = 96, 70      # narrowest tab; width taken by icon, close button, margins (96 dpi px)
 
     def __init__(self, parent, app):
         c = theme.C
@@ -366,11 +366,13 @@ class TabBar(tk.Frame):
         nf = tkfont.Font(root=root, font=theme.font(13))
         bf = tkfont.Font(root=root, font=theme.font(13, "bold"))
         width = self.winfo_width()
-        avail = (width if width > 100 else 900) - 44          # room for the + button
-        fit = max(1, avail // self.MIN_W)
+        px = theme.px
+        min_w, pad_w = px(self.MIN_W), px(self.PAD_W)
+        avail = (width if width > 100 else px(900)) - px(44)      # room for the + button
+        fit = max(1, avail // min_w)
         if n > fit:
-            avail -= 34                                       # and for the overflow button
-            fit = max(1, avail // self.MIN_W)
+            avail -= px(34)                                   # and for the overflow button
+            fit = max(1, avail // min_w)
             idx = tabs.index(self.app.current) if self.app.current in tabs else 0
             first = max(0, min(self._first, n - fit))
             if idx < first:
@@ -384,13 +386,13 @@ class TabBar(tk.Frame):
             self._first = 0
             shown = tabs
             self.more_btn.pack_forget()
-        natural = [bf.measure(d.name) + self.PAD_W for d in shown]
+        natural = [bf.measure(d.name) + pad_w for d in shown]
         per = avail // max(1, len(shown))
         for d, nat in zip(shown, natural):
             active = d is self.app.current
             w = min(nat, per)
             bg = c["panel"] if active else c["panel2"]
-            tab = tk.Frame(self.inner, bg=bg, cursor="hand2", width=w, height=34)
+            tab = tk.Frame(self.inner, bg=bg, cursor="hand2", width=w, height=px(34))
             tab.pack(side="left", fill="y")
             tab.pack_propagate(False)
             tk.Frame(tab, height=2, bg=c["accent"] if active else bg).pack(fill="x")
@@ -402,7 +404,7 @@ class TabBar(tk.Frame):
             i = tk.Label(row, image=img, bg=bg)
             i.pack(side="left", padx=(10, 5))
             font = bf if active else nf
-            text, cut = self._fit(font, d.name, w - self.PAD_W)
+            text, cut = self._fit(font, d.name, w - pad_w)
             nl = tk.Label(row, text=text, bg=bg, fg=c["text"] if active else c["muted"],
                           font=theme.font(13, "bold") if active else theme.font(13))
             nl.pack(side="left")

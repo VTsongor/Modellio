@@ -1,4 +1,6 @@
 """Colours, fonts and ttk styling (light and dark theme)."""
+import os
+import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
@@ -77,8 +79,37 @@ def text_on(fill, default):
     return "#111827" if (0.299 * r + 0.587 * g + 0.114 * b) > 150 else "#f9fafb"
 
 
+SCALE = 1.0      # display scaling: 1.0 = 96 dpi, 1.5 = Windows "150 %", ...
+
+
+def px(n):
+    """A pixel size designed for a 96 dpi screen, scaled to this display."""
+    return int(round(n * SCALE))
+
+
+def detect_scale(root):
+    """Work out the display scaling. Set the environment variable UML_SCALE (for example
+    UML_SCALE=1.5) to override it."""
+    global SCALE
+    s = None
+    env = os.environ.get("UML_SCALE")
+    if env:
+        try:
+            s = float(env)
+        except ValueError:
+            s = None
+    if s is None:
+        try:
+            s = root.winfo_fpixels("1i") / 96.0
+        except tk.TclError:
+            s = 1.0
+    SCALE = max(1.0, min(3.0, round(s * 4) / 4))
+    root.tk.call("tk", "scaling", SCALE * 96 / 72)      # keeps point-sized fonts in step
+
+
 def init_fonts(root):
     global FAMILY
+    detect_scale(root)
     avail = set(tkfont.families(root))
     for name in ("Segoe UI", "Inter", "SF Pro Text", "Helvetica Neue", "Roboto",
                  "Noto Sans", "Open Sans", "Ubuntu", "Cantarell", "DejaVu Sans",
@@ -95,9 +126,11 @@ def init_fonts(root):
     tkfont.nametofont("TkHeadingFont").configure(weight="bold")
 
 
-def font(px, style=""):
-    """A Tk font tuple with the size in pixels (negative = pixels)."""
-    size = -max(1, int(round(px)))
+def font(size_px, style="", raw=False):
+    """A Tk font tuple with the size in pixels (negative = pixels). The size is for a
+    96 dpi screen and is scaled to the display unless raw=True (the canvas already
+    includes the display scale in its zoom)."""
+    size = -max(1, int(round(size_px * (1 if raw else SCALE))))
     return (FAMILY, size, style) if style else (FAMILY, size)
 
 
@@ -116,7 +149,7 @@ def apply_style(root):
     st.configure("TSeparator", background=c["border"])
 
     for name in ("TEntry", "TSpinbox"):
-        st.configure(name, padding=(6, 4), fieldbackground=c["entry"],
+        st.configure(name, padding=(px(6), px(4)), fieldbackground=c["entry"],
                      foreground=c["text"], insertcolor=c["text"],
                      bordercolor=c["border"], lightcolor=c["entry"],
                      darkcolor=c["entry"], arrowcolor=c["muted"],
@@ -125,7 +158,7 @@ def apply_style(root):
                lightcolor=[("focus", c["accent"])],
                darkcolor=[("focus", c["accent"])])
 
-    st.configure("TCombobox", padding=(6, 4), fieldbackground=c["entry"],
+    st.configure("TCombobox", padding=(px(6), px(4)), fieldbackground=c["entry"],
                  background=c["panel2"], foreground=c["text"],
                  arrowcolor=c["muted"], bordercolor=c["border"],
                  lightcolor=c["entry"], darkcolor=c["entry"],
@@ -145,14 +178,14 @@ def apply_style(root):
     root.option_add("*TCombobox*Listbox.selectForeground", c["accent_fg"])
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
-    st.configure("TButton", padding=(10, 4), background=c["panel2"],
+    st.configure("TButton", padding=(px(10), px(4)), background=c["panel2"],
                  foreground=c["text"], bordercolor=c["border"],
                  lightcolor=c["panel2"], darkcolor=c["panel2"],
                  focuscolor=c["panel2"], relief="flat")
     st.map("TButton", background=[("pressed", c["border"]), ("active", c["hover"])],
            lightcolor=[("pressed", c["border"]), ("active", c["hover"])],
            darkcolor=[("pressed", c["border"]), ("active", c["hover"])])
-    st.configure("Mini.TButton", padding=(6, 2))
+    st.configure("Mini.TButton", padding=(px(6), px(2)))
     st.configure("Accent.TButton", background=c["accent"], foreground=c["accent_fg"],
                  bordercolor=c["accent"], lightcolor=c["accent"], darkcolor=c["accent"])
     st.map("Accent.TButton",
@@ -166,7 +199,7 @@ def apply_style(root):
                      focuscolor=c["panel"], indicatorbackground=c["entry"],
                      indicatorforeground=c["accent_fg"],
                      upperbordercolor=c["border"], lowerbordercolor=c["border"],
-                     indicatormargin=(0, 0, 6, 0))
+                     indicatormargin=(0, 0, px(6), 0))
         st.map(name, background=[("active", c["panel"])],
                indicatorbackground=[("selected", c["accent"]),
                                     ("!selected", c["entry"])],
@@ -179,12 +212,12 @@ def apply_style(root):
                 ("%s.Scrollbar.thumb" % orient, {"expand": "1", "sticky": "nswe"})]})])
     st.configure("TScrollbar", background=c["border"], troughcolor=c["panel"],
                  bordercolor=c["panel"], lightcolor=c["border"],
-                 darkcolor=c["border"], gripcount=0, width=9)
+                 darkcolor=c["border"], gripcount=0, width=px(9))
     st.map("TScrollbar", background=[("active", c["muted"]), ("pressed", c["muted"])],
            lightcolor=[("active", c["muted"])], darkcolor=[("active", c["muted"])])
 
     st.configure("Treeview", background=c["panel"], fieldbackground=c["panel"],
-                 foreground=c["text"], rowheight=25, borderwidth=0, relief="flat",
+                 foreground=c["text"], rowheight=px(25), borderwidth=0, relief="flat",
                  lightcolor=c["panel"], darkcolor=c["panel"], bordercolor=c["panel"])
     st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     st.map("Treeview", background=[("selected", c["accent_soft"])],

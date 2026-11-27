@@ -13,7 +13,7 @@ from render import TkPainter, draw_diagram, draw_overlay, label_anchor
 
 GRID = 20          # distance of the grid lines
 SNAP = 10          # snapping step
-MIN_ZOOM, MAX_ZOOM = 0.25, 3.0
+MIN_ZOOM, MAX_ZOOM = 0.15, 3.0
 
 
 # Tk reports the Alt key in a different modifier bit on each platform.
@@ -80,10 +80,16 @@ class CanvasView(tk.Frame):
     # ------------------------------------------------------------ basics
     @property
     def zoom(self):
+        """The zoom the user sees: 1.0 = 100 %."""
         return self.diagram.zoom if self.diagram else 1.0
 
+    @property
+    def scale(self):
+        """Screen pixels per diagram unit: the zoom times the display scaling."""
+        return self.zoom * theme.SCALE
+
     def pos(self, ev):
-        z = self.zoom
+        z = self.scale
         return self.canvas.canvasx(ev.x) / z, self.canvas.canvasy(ev.y) / z
 
     def snap(self, v):
@@ -135,7 +141,7 @@ class CanvasView(tk.Frame):
             s.fit()
         self.update_region(force=full)
         c.delete("dg")
-        p = TkPainter(c, self.zoom, "dg")
+        p = TkPainter(c, self.scale, "dg")
         ids = {s.id for s in self.selection if isinstance(s, Link)}
         draw_diagram(p, d, theme.C, ids)
         c.tag_lower("dg")
@@ -147,7 +153,7 @@ class CanvasView(tk.Frame):
             return
         c = self.canvas
         c.delete("ov")
-        draw_overlay(c, self.zoom, self.diagram, self.selection, theme.C, self._extra)
+        draw_overlay(c, self.scale, self.diagram, self.selection, theme.C, self._extra)
         c.tag_raise("ov")
 
     def _extra(self, c, z):
@@ -172,7 +178,8 @@ class CanvasView(tk.Frame):
         if self.hover is not None:
             s, ok = self.hover
             col = C["ok"] if ok else C["danger"]
-            c.create_rectangle(s.x * z - 4, s.y * z - 4, (s.x + s.w) * z + 4, (s.y + s.h) * z + 4,
+            k = theme.px(4)
+            c.create_rectangle(s.x * z - k, s.y * z - k, (s.x + s.w) * z + k, (s.y + s.h) * z + k,
                                outline=col, width=2, tags="ov")
 
     def _draw_pending(self, c, z):
@@ -193,7 +200,7 @@ class CanvasView(tk.Frame):
         x1, y1, x2, y2 = d.bounds()
         lw = max(2600, x2 + 700)
         lh = max(1800, y2 + 700)
-        z = self.zoom
+        z = self.scale
         region = (0, 0, int(lw * z), int(lh * z), z, self.show_grid, theme.C["name"])
         if region != self._region or force:
             self._region = region
@@ -204,11 +211,11 @@ class CanvasView(tk.Frame):
         c = self.canvas
         c.delete("grid")
         if self.show_grid:
-            z = self.zoom
+            z = self.scale
             C = theme.C
             step = GRID
             major = GRID * 5
-            skip_minor = z < 0.5
+            skip_minor = self.zoom < 0.5
             for x in range(0, int(lw) + 1, step):
                 is_major = x % major == 0
                 if skip_minor and not is_major:
@@ -230,19 +237,20 @@ class CanvasView(tk.Frame):
     # -------------------------------------------------------------- zoom
     def set_zoom(self, z, at=None):
         z = max(MIN_ZOOM, min(MAX_ZOOM, z))
-        old = self.zoom
-        if abs(z - old) < 1e-6:
+        if abs(z - self.zoom) < 1e-6:
             return
-        c = self.canvas
-        vw, vh = c.winfo_width(), c.winfo_height()
+        old = self.scale
+        cv = self.canvas
+        vw, vh = cv.winfo_width(), cv.winfo_height()
         ax, ay = at if at else (vw / 2, vh / 2)
-        lx, ly = c.canvasx(ax) / old, c.canvasy(ay) / old
+        lx, ly = cv.canvasx(ax) / old, cv.canvasy(ay) / old
         self.diagram.zoom = z
+        new = self.scale
         self.redraw(full=True)
-        region = c.cget("scrollregion").split()
+        region = cv.cget("scrollregion").split()
         rw, rh = float(region[2]), float(region[3])
-        c.xview_moveto(max(0, (lx * z - ax) / rw))
-        c.yview_moveto(max(0, (ly * z - ay) / rh))
+        cv.xview_moveto(max(0, (lx * new - ax) / rw))
+        cv.yview_moveto(max(0, (ly * new - ay) / rh))
         self.app.zoom_changed(z)
 
     def zoom_fit(self):
@@ -251,15 +259,16 @@ class CanvasView(tk.Frame):
             self.set_zoom(1.0)
             return
         x1, y1, x2, y2 = d.bounds()
-        c = self.canvas
-        vw, vh = max(200, c.winfo_width()), max(200, c.winfo_height())
-        z = min((vw - 80) / max(1, x2 - x1), (vh - 80) / max(1, y2 - y1), 1.5)
-        self.set_zoom(max(MIN_ZOOM, z))
-        region = c.cget("scrollregion").split()
+        cv = self.canvas
+        vw, vh = max(200, cv.winfo_width()), max(200, cv.winfo_height())
+        m = theme.px(80)
+        fit = min((vw - m) / max(1, x2 - x1), (vh - m) / max(1, y2 - y1)) / theme.SCALE
+        self.set_zoom(max(MIN_ZOOM, min(1.5, fit)))
+        region = cv.cget("scrollregion").split()
         rw, rh = float(region[2]), float(region[3])
-        z = self.zoom
-        c.xview_moveto(max(0, (x1 * z - 40) / rw))
-        c.yview_moveto(max(0, (y1 * z - 40) / rh))
+        z = self.scale
+        cv.xview_moveto(max(0, (x1 * z - theme.px(40)) / rw))
+        cv.yview_moveto(max(0, (y1 * z - theme.px(40)) / rh))
 
     def on_wheel(self, e):
         if getattr(e, "num", 0) == 4:
@@ -292,8 +301,8 @@ class CanvasView(tk.Frame):
     def _handle_at(self, x, y):
         if len(self.selection) != 1 or not isinstance(self.selection[0], Shape):
             return None
-        s, z = self.selection[0], self.zoom
-        r = 7 / z
+        s, z = self.selection[0], self.scale
+        r = theme.px(7) / z
         for name, (hx, hy) in s.handles().items():
             if abs(x - hx) <= r and abs(y - hy) <= r:
                 return name
@@ -305,7 +314,7 @@ class CanvasView(tk.Frame):
         l = self.selection[0]
         if self.diagram.dtype == "sequence" or l.src == l.dst:
             return None
-        r = 7 / self.zoom
+        r = theme.px(7) / self.scale
         for i, b in enumerate(l.bends):
             if abs(x - b[0]) <= r and abs(y - b[1]) <= r:
                 return ("bend", i)
@@ -404,9 +413,10 @@ class CanvasView(tk.Frame):
             return
         x, y = self.pos(ev)
         t = dr["type"]
-        z = self.zoom
+        z = self.scale
+        p3, p6 = theme.px(3), theme.px(6)
         if t == "place":
-            if not dr["moved"] and math.hypot(x - dr["x0"], y - dr["y0"]) * z < 6:
+            if not dr["moved"] and math.hypot(x - dr["x0"], y - dr["y0"]) * z < p6:
                 return
             dr["moved"] = True
             dr["x1"], dr["y1"] = self.snap(x), self.snap(y)
@@ -416,7 +426,7 @@ class CanvasView(tk.Frame):
             self.draw_ov()
         elif t == "move":
             if not dr["moved"]:
-                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < 3:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < p3:
                     return
                 dr["moved"] = True
                 self._drag_id += 1
@@ -424,7 +434,7 @@ class CanvasView(tk.Frame):
             self._do_move(dr, x, y, ev)
         elif t == "resize":
             if not dr["moved"]:
-                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < 3:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < p3:
                     return
                 dr["moved"] = True
                 self._drag_id += 1
@@ -432,7 +442,7 @@ class CanvasView(tk.Frame):
             self._do_resize(dr, x, y)
         elif t == "message":
             if not dr["moved"]:
-                if abs(y - dr["y0"]) * z < 3:
+                if abs(y - dr["y0"]) * z < p3:
                     return
                 dr["moved"] = True
                 self._drag_id += 1
@@ -445,7 +455,7 @@ class CanvasView(tk.Frame):
         elif t == "link":
             if self.pending:
                 self.pending["mx"], self.pending["my"] = x, y
-                if math.hypot(x - dr["x0"], y - dr["y0"]) * z > 6:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z > p6:
                     dr["moved"] = True
                 self._update_hover(x, y)
                 self.draw_ov()
@@ -477,7 +487,7 @@ class CanvasView(tk.Frame):
         y2 = max(sy + s.h for s, _, sy in shapes) + ddy
         mine_x = [x1, (x1 + x2) / 2, x2]
         mine_y = [y1, (y1 + y2) / 2, y2]
-        thr = 6 / self.zoom
+        thr = theme.px(6) / self.scale
         best_x = best_y = None
         for o in self.diagram.shapes:
             if o.id in dr["ids"]:
@@ -569,7 +579,7 @@ class CanvasView(tk.Frame):
         x1, x2 = sorted((dr["x0"], dr["x1"]))
         y1, y2 = sorted((dr["y0"], dr["y1"]))
         d = self.diagram
-        if (x2 - x1) * self.zoom < 4 and (y2 - y1) * self.zoom < 4:
+        if (x2 - x1) * self.scale < theme.px(4) and (y2 - y1) * self.scale < theme.px(4):
             self.draw_ov()
             return
         chosen = list(dr["base"]) if dr["shift"] else []
@@ -704,7 +714,7 @@ class CanvasView(tk.Frame):
         if self.diagram is None:
             return
         C = theme.C
-        z = self.zoom
+        z = self.scale
         if isinstance(obj, Shape):
             if obj.kind == "note":
                 self.app.focus_properties()
@@ -726,7 +736,7 @@ class CanvasView(tk.Frame):
         e = tk.Entry(self.canvas, textvariable=var, justify="center", bd=0, relief="flat",
                      bg=C["entry"], fg=C["text"], insertbackground=C["text"],
                      highlightthickness=2, highlightbackground=C["accent"],
-                     highlightcolor=C["accent"], font=theme.font(13 * z, "bold"))
+                     highlightcolor=C["accent"], font=theme.font(13 * z, "bold", raw=True))
         win = self.canvas.create_window(cx * z, cy * z, window=e, width=w * z, tags="inline")
         self.inline = {"entry": e, "win": win, "obj": obj, "attr": attr, "var": var}
         e.focus_force()
