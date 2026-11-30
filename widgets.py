@@ -5,6 +5,52 @@ from tkinter import ttk
 import icons
 import theme
 
+# The first line of every drop-down whose box may be left empty. Picking it empties the box, so
+# nobody has to select the text and press Delete.
+EMPTY_CHOICE = "(empty)"
+
+
+def with_empty(values):
+    """The values of a drop-down with the '(empty)' line in front (an empty value in the list is
+    dropped: it would only show as a blank line)."""
+    return [EMPTY_CHOICE] + [v for v in values if v]
+
+
+def editable_combo(parent, var, values, on_change, required=False, **kw):
+    """A drop-down in which you can also type. 'values' is a list or a function giving the list
+    (asked each time the list opens). on_change(text) is called for everything typed or picked.
+
+    required=False: the box may be empty, so the list starts with '(empty)', which gives
+    on_change('').
+    required=True: the box always has a value. There is no '(empty)' line, an emptied box is
+    not passed on, and when you leave it empty the last value comes back."""
+    def items():
+        vals = values() if callable(values) else values
+        return [v for v in vals if v] if required else with_empty(vals)
+
+    w = ttk.Combobox(parent, textvariable=var, values=items(), **kw)
+    w.configure(postcommand=lambda: w.configure(values=items()))
+    last = [var.get()]                             # the last non-empty value (for required)
+
+    def changed(*_):
+        text = var.get()
+        if text == EMPTY_CHOICE and not required:
+            return
+        if required:
+            if not text.strip():
+                return
+            last[0] = text
+        on_change(text)
+
+    def left(_):
+        if required and not var.get().strip() and last[0]:
+            var.set(last[0])
+
+    var.trace_add("write", changed)
+    w.bind("<FocusOut>", left, add="+")
+    w.bind("<<ComboboxSelected>>", lambda e: var.get() == EMPTY_CHOICE and var.set(""))
+    return w
+
 
 class Tooltip:
     def __init__(self, widget, text, delay=550):
@@ -95,9 +141,12 @@ class TypeBox(tk.Frame):
     * Up / Down move in the list, Enter or a click takes the highlighted type.
     * Only an existing type is accepted - a primitive type, a data type of the project or a class,
       interface, enumeration or data type drawn in any diagram (project.type_names()). What was
-      typed is checked when you press Enter or leave the box: if it is not an existing type
-      the box is emptied and the status bar says so. Upper / lower case is corrected.
-    The popup is a separate borderless window, so the text box keeps the keyboard focus."""
+      typed is checked when you press Enter or leave the box: if it is not an existing type (or
+      the box was emptied) the box goes back to the type it had and the status bar says so, because
+      an attribute, a parameter and an operation's return value always have a type.
+      Upper / lower case is corrected.
+    The box is a ttk Combobox, so the drop-down button looks like the one of every other list; the
+    list itself is a separate borderless window, so the text box keeps the keyboard focus."""
 
     _open_box = None
     _bound = False
@@ -112,13 +161,11 @@ class TypeBox(tk.Frame):
         self._quiet = False                   # True while the text is set by the program
         self._dead = False
         self._lost_job = None                 # pending check after the text box lost the focus
-        self.entry = ttk.Entry(self, textvariable=self.var, width=width)
+        self.entry = ttk.Combobox(self, textvariable=self.var, width=width)
         self.entry.pack(side="left", fill="x", expand=True)
-        self.arrow = IconButton(self, "down", self.toggle_all, "Show all types", size=12, pad=4,
-                                bg=c["panel"])
-        self.arrow.pack(side="left", padx=(2, 0))
         self.var.trace_add("write", self._typed)
         e = self.entry
+        e.bind("<ButtonPress-1>", self._press, add=False)      # (before the combobox's own handler)
         e.bind("<Down>", lambda ev: self._arrow_key(1))
         e.bind("<Up>", lambda ev: self._arrow_key(-1))
         e.bind("<Return>", self._enter)
@@ -130,6 +177,17 @@ class TypeBox(tk.Frame):
         if not TypeBox._bound:                # one handler for the whole program
             TypeBox._bound = True
             self.winfo_toplevel().bind_all("<Button-1>", TypeBox._click_anywhere, add="+")
+
+    def _press(self, ev):
+        """A click on the drop-down button opens our list (not the combobox's own, empty one)."""
+        try:
+            part = str(self.entry.tk.call(str(self.entry), "identify", "element", ev.x, ev.y))
+        except tk.TclError:
+            return None
+        if part.endswith("downarrow"):
+            self.toggle_all()
+            return "break"
+        return None
 
     # ---- the list of types ----
     def types(self):
@@ -333,7 +391,8 @@ class TypeBox(tk.Frame):
             self._quiet = False
 
     def commit(self):
-        """Accept the text if it is an existing type, otherwise empty the box."""
+        """Accept the text if it is an existing type; otherwise the box goes back to the type it had
+        (a type is always needed). A box that was already empty stays empty."""
         if self._dead:
             return
         text = self.var.get().strip()
@@ -342,16 +401,20 @@ class TypeBox(tk.Frame):
             self._set_text(self.value)
             return
         canon = self.canonical(text)
-        rejected = canon is None
-        canon = "" if rejected else canon
+        if not canon:                         # not a type, or the box was emptied
+            self._set_text(self.value)
+            if self.value or text:            # (said last, so nothing overwrites it)
+                if not text:
+                    self.app.set_status("A type is needed here, so the box keeps '%s'." % self.value)
+                else:
+                    self.app.set_status("'%s' is not an existing type, so the type was not changed. "
+                                        "Pick one from the list, or create a class with that name first."
+                                        % text)
+            return
         self._set_text(canon)
         if canon != self.value:
             self.value = canon
             self.on_commit(canon)
-        if rejected:                          # said last, so nothing overwrites it
-            self.app.set_status("'%s' is not an existing type, so the type was left empty. "
-                                "Pick one from the list, or create a class with that name first."
-                                % text)
 
 
 class ScrollFrame(tk.Frame):
@@ -604,15 +667,18 @@ class ListEditor(tk.Frame):
             self.quick_msg.config(text=msg)             # and say it right under the box
             self.quick_msg.pack(fill="x", pady=(0, 4), before=self._mid)
             return
+        bad = self._unknown_types(item, self.spec)
+        if bad:                                         # a type is always needed: nothing is added
+            msg = ("No such type: %s. Use an existing type, or create a class with that name first."
+                   % ", ".join("'%s'" % b for b in bad))
+            self.app.set_status(msg)
+            self.quick_msg.config(text=msg)
+            self.quick_msg.pack(fill="x", pady=(0, 4), before=self._mid)
+            return
         self.app.touch()
-        bad = self._clean_types(item, self.spec)
         self.items.append(item)
         self._added()
         self.quick.set("")
-        if bad:
-            self.app.set_status("%s: no such type, so the type was left empty. Pick an existing "
-                                "type or create a class with that name first."
-                                % ", ".join("'%s'" % b for b in bad))
         self.sel = len(self.items) - 1
         self.reload()
         self.build_form()
@@ -684,8 +750,8 @@ class ListEditor(tk.Frame):
                                i, k, {l: val for val, l in o}.get(v.get(), "")))
                 elif t == "editable":      # free text with a drop-down of suggestions
                     var.set(item.get(key, ""))
-                    w = ttk.Combobox(self.form, textvariable=var, width=12, values=f["values"])
-                    var.trace_add("write", lambda *a, v=var, k=key, i=item: self._set(i, k, v.get()))
+                    w = editable_combo(self.form, var, f["values"],
+                                       lambda text, k=key, i=item: self._set(i, k, text), width=12)
                 elif t == "type":          # an existing type only (see TypeBox)
                     w = TypeBox(self.form, self.app, item.get(key, ""),
                                 lambda v, i=item, k=key: self._set(i, k, v), width=12)
@@ -734,20 +800,21 @@ class ListEditor(tk.Frame):
         if self.on_add:
             self.on_add()
 
-    def _clean_types(self, item, spec):
-        """Empty every type in a quick-added item that is not an existing type; returns them."""
+    def _unknown_types(self, item, spec):
+        """The types in a quick-added item that do not exist (the others get their upper / lower
+        case corrected). Every type field needs a type, so a missing one is not accepted either."""
         bad = []
         for f in spec["fields"]:
             if f["type"] == "type":
                 v = item.get(f["key"], "")
                 canon = self.app.project.canonical_type(v)
-                if canon is None:
-                    bad.append(v)
-                    canon = ""
-                item[f["key"]] = canon
+                if not canon:
+                    bad.append(v or "(none)")
+                else:
+                    item[f["key"]] = canon
             elif f["type"] == "list":
                 for sub in item.get(f["key"], []):
-                    bad += self._clean_types(sub, f["spec"])
+                    bad += self._unknown_types(sub, f["spec"])
         return bad
 
     def _set(self, item, key, value):

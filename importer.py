@@ -425,7 +425,7 @@ class _Parser:
                 self._skip_to_body()
                 self.skip_body()
                 decl["ops"].append({"vis": self._vis(mods, decl), "name": word, "params": params,
-                                    "ret": "", "static": False, "abstract": False})
+                                    "ret": "void", "static": False, "abstract": False})
             else:
                 self.note(decl, "static constructor" if word == decl["name"] else word)
                 self.skip_member()

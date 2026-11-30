@@ -114,8 +114,19 @@ Select an element or a link to edit it. The panel shows the fields that element 
   (Diagram > Data types...) or any class, interface, enumeration or data type drawn in the
   project. A class you draw is a usable type immediately. You can type in the box, and a list
   shows the types that start with what you typed (Up / Down and Enter, or a click, take one; the
-  arrow button shows all of them). When you press Enter or leave the box, a name that is not a
-  type empties the box and the status bar says so. The quick-add lines follow the same rule.
+  button at the right edge shows all of them, like in every other list). An attribute, a
+  parameter and the return value of an operation always have a type, so the box is never empty:
+  when you press Enter or leave the box, a name that is not a type (or no name at all) puts the
+  old type back and the status bar says so. A quick-add line that names an unknown type adds
+  nothing and says which type is unknown; a quick-add line without a type gets `int` for an
+  attribute or parameter and `void` for an operation.
+* Empty boxes: a drop-down in which the box may be left empty has the line `(empty)` at the top
+  of its list; picking it empties the box, so you do not have to select the text and press
+  Delete. That is the case for the attribute multiplicity, the actor stereotype, the type of a
+  lifeline or object, the extension point of an extend line and the multiplicities at the ends
+  of a line. Boxes that must keep a value have no such line: the types (see above), the
+  operator of a combined fragment (alt, opt, loop, par), "Refers to" of a submachine state once it
+  is set, the visibility, the number of regions and the orientation of a fork.
 * Enumeration: literal list. Fragment: operands with guards. Use case: extension points. Actor:
   stereotype (primary / secondary). State: entry / do / exit and internal activities; composite
   state: number of regions (1-4).
@@ -170,7 +181,8 @@ diagram changes).
   class diagram, "Imported classes", with one element for every class, interface, enumeration and
   struct (a `record` becomes a class). Only the elements and their members are made, **no lines**
   are drawn between them. A field or property becomes an attribute (`static`, `readonly` / no
-  public setter and `= value` are kept), a method or constructor becomes an operation, the
+  public setter and `= value` are kept), a method becomes an operation, a constructor too (with the return type `void`,
+  because every operation has a return type), the
   visibility (`public`, `private`, `protected`, `internal` = package) is kept. `List<Item>`, `Item[]`
   and `Item?` give the type `Item` with multiplicity `*` / `0..1`; a type the program does not know
   (`decimal`, `Dictionary<string, int>`, ...) is added to Diagram > Data types, so it stays valid in

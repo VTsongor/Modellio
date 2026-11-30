@@ -9,11 +9,11 @@ from model import (CLASS_LIKE, END_KINDS, FRAGMENT_OPERATORS, LINK_KINDS, NOTE_K
                    VISIBILITY, Link, Shape, attr_text, new_attr, new_literal, new_op,
                    new_operand, new_param, op_text, param_text, parse_attr, parse_op)
 from panels import panel_header
-from widgets import ListEditor, ScrollFrame, Section
+from widgets import ListEditor, ScrollFrame, Section, editable_combo
 
 VIS_OPTIONS = [(v, "%s  %s" % (v, name)) for v, name in VISIBILITY]
 MULTIPLICITIES = ["1", "0..1", "*", "0..*", "1..*"]
-ACTOR_STEREOTYPES = ["", "primary", "secondary"]
+ACTOR_STEREOTYPES = ["primary", "secondary"]
 
 PARAM_SPEC = {
     "display": param_text,
@@ -93,8 +93,9 @@ class Form:
         self.r += 1
         return e
 
-    def combo(self, label, value, values, setter, editable=False, options=None):
-        """options = [(value, label)] for a fixed list with separate labels."""
+    def combo(self, label, value, values, setter, editable=False, options=None, required=False):
+        """options = [(value, label)] for a fixed list with separate labels. An editable list may be
+        left empty (it has an '(empty)' line) unless required=True."""
         self._label(label, self.r)
         var = tk.StringVar()
         if options:
@@ -105,9 +106,7 @@ class Form:
                    lambda e: setter({l: v for v, l in options}.get(var.get(), "")))
         elif editable:
             var.set(value)
-            w = ttk.Combobox(self.p, textvariable=var, values=values() if callable(values) else values)
-            w.configure(postcommand=lambda: w.configure(values=values() if callable(values) else values))
-            var.trace_add("write", lambda *a: setter(var.get()))
+            w = editable_combo(self.p, var, values, setter, required=required)
         else:
             var.set(value)
             w = ttk.Combobox(self.p, textvariable=var, values=values, state="readonly")
@@ -324,7 +323,8 @@ class PropertiesPanel(tk.Frame):
         body = self._section("General")
         f = Form(body, app)
         if k == "fragment":
-            f.combo("Operator", s.name, FRAGMENT_OPERATORS, self._setter(s, "name"), editable=True)
+            f.combo("Operator", s.name, FRAGMENT_OPERATORS, self._setter(s, "name"), editable=True,
+                    required=True)
         elif info.get("named"):
             f.entry("Name", s.name, self._setter(s, "name"))
         if k == "class":
@@ -343,12 +343,12 @@ class PropertiesPanel(tk.Frame):
             host = app.current.host_of(s)
             f.info("On lifeline", host.display_name() if host else "(none)")
         if k in ("lifeline", "object"):
-            f.combo("Type", s.typ, lambda: [""] + [n for n in app.project.type_names()
-                                                   if n not in model.PRIMITIVES],
+            f.combo("Type", s.typ, lambda: [n for n in app.project.type_names()
+                                            if n not in model.PRIMITIVES],
                     self._setter(s, "typ"), editable=True)
         if k == "submachine":
-            f.combo("Refers to", s.typ, lambda: [""] + app.composite_names(),
-                    self._setter(s, "typ"), editable=True)
+            f.combo("Refers to", s.typ, app.composite_names,
+                    self._setter(s, "typ"), editable=True, required=True)
         if k == "composite":
             f.combo("Regions", str(s.regions), ["1", "2", "3", "4"],
                     lambda v: app.set_regions(s, v))
@@ -468,7 +468,7 @@ class PropertiesPanel(tk.Frame):
             f.entry("Exception", l.label, self._setter(l, "label"))
         elif k == "extend":
             f.combo("Extension point", l.label,
-                    lambda: [""] + [e["name"] for e in (dst.ext_points if dst else [])],
+                    lambda: [e["name"] for e in (dst.ext_points if dst else [])],
                     self._setter(l, "label"), editable=True)
             f.entry("Condition", l.guard, self._setter(l, "guard"))
         elif k in END_KINDS or k in ("generalization", "realization", "dependency"):
