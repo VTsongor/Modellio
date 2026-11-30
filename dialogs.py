@@ -63,9 +63,12 @@ def new_project_dialog(app):
         row = tk.Frame(box, bg=c["panel"])
         row.pack(fill="x", pady=2)
         tk.Label(row, image=icons.get(root, "d_" + dtype, 16, bg=c["panel"]),
-                 bg=c["panel"]).pack(side="left", padx=(2, 8))
+                 bg=c["panel"]).pack(side="left", padx=(2, 6))
+        # the kind of diagram stays readable whatever the diagram is called
+        tk.Label(row, text=DIAGRAM_TYPES[dtype]["title"], width=21, anchor="w", bg=c["panel"],
+                 fg=c["muted"]).pack(side="left", padx=(0, 6))
         var = tk.StringVar(value=default_name(dtype))
-        entry = ttk.Entry(row, textvariable=var, width=34)
+        entry = ttk.Entry(row, textvariable=var, width=26)
         entry.pack(side="left", fill="x", expand=True)
         item = (row, dtype, var)
         rows.append(item)
@@ -79,6 +82,7 @@ def new_project_dialog(app):
     adders.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 16))
     for dtype, info in DIAGRAM_TYPES.items():
         ttk.Button(adders, text=info["title"].replace(" diagram", ""), style="Mini.TButton",
+                   image=icons.get(root, "d_" + dtype, 16, bg=c["panel2"]), compound="left",
                    command=lambda t=dtype: add(t)).pack(side="left", padx=(0, 6))
 
     # ---- 3. create / cancel ----

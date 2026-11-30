@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import codegen
 import icons
+import importer
 import model
 import pngexport
 import render
@@ -240,6 +241,8 @@ class App:
         add(f, label="Open...", accelerator="Ctrl+O", command=self.open_project, needs=False)
         add(f, label="Save", accelerator="Ctrl+S", command=self.save)
         add(f, label="Save as...", accelerator="Ctrl+Shift+S", command=self.save_as)
+        f.add_separator()
+        add(f, label="Import C# code (class diagram)...", command=self.import_cs)
         f.add_separator()
         add(f, label="Export diagram as PNG...", command=self.export_png)
         add(f, label="Export diagram as SVG...", command=self.export_svg)
@@ -1103,6 +1106,48 @@ class App:
             messagebox.showerror("Export", "Cannot export:\n%s" % err)
             return
         self.set_status("Wrote %d C# files to %s" % (len(files), folder))
+
+    def import_cs(self):
+        """Reads C# files and puts what they declare into a new class diagram (see importer.py).
+        Only the elements and their members come over; no lines are drawn."""
+        paths = filedialog.askopenfilenames(
+            title="C# files to import",
+            filetypes=[("C# source", "*.cs"), ("All files", "*.*")])
+        if not paths:
+            return
+        decls, problems = [], []
+        for path in paths:
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+            except OSError as err:
+                problems.append("%s (%s)" % (os.path.basename(path), err.strerror or err))
+                continue
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1250", errors="replace")     # old Hungarian Windows files
+            found, _notes = importer.read_types(text)
+            if not found:
+                problems.append("%s (no class, interface, enumeration or struct in it)"
+                                % os.path.basename(path))
+            decls += found
+        if not decls:
+            messagebox.showinfo("Import C# code", "Nothing to import.\n\n" + "\n".join(problems))
+            return
+        names = {d.name for d in self.project.diagrams}
+        name, n = "Imported classes", 1
+        while name in names:
+            n += 1
+            name = "Imported classes %d" % n
+        self.touch()
+        diagram, report = importer.build_class_diagram(self.project, decls, name)
+        self.project.diagrams.append(diagram)
+        self.open_diagram(diagram)
+        self.view.zoom_fit()
+        self.set_status("Imported %d elements into '%s'" % (len(diagram.shapes), name))
+        messagebox.showinfo("Import C# code",
+                            importer.report_text(report, len(paths) - len(problems), problems))
 
     def on_close(self):
         if self.confirm_discard():

@@ -42,9 +42,11 @@ one (File > Open) to begin; the menus and buttons that need a project are greyed
 * **New project** (File > New project, Ctrl+N, or the first toolbar button) opens a dialog:
   1. Type the project name.
   2. Add the diagrams the project should start with, using the buttons Class, Use case,
-     Sequence, Activity and State machine. Every button press adds one diagram to the list.
-     Each diagram has its own name field, so you can rename it right there, and an x to
-     remove it again. You can add several diagrams of the same type.
+     Sequence, Activity and State machine (each with the icon of its diagram type). Every
+     button press adds one diagram to the list. Each row shows the icon and the type of the
+     diagram (it stays visible whatever you name the diagram), its own name field, so you can
+     rename it right there, and an x to remove it again. You can add several diagrams of the
+     same type.
   3. Press Create. The project opens with its first diagram shown. At least one diagram is
      needed.
 * **Open** (File > Open, Ctrl+O) loads a project saved earlier.
@@ -164,6 +166,18 @@ diagram changes).
 
 * File > Save / Open: a project is saved as a readable JSON file (`*.json`) with every diagram, its
   elements and links, and the custom data types.
+* File > Import C# code (class diagram): pick one or more `.cs` files and the program adds a new
+  class diagram, "Imported classes", with one element for every class, interface, enumeration and
+  struct (a `record` becomes a class). Only the elements and their members are made, **no lines**
+  are drawn between them. A field or property becomes an attribute (`static`, `readonly` / no
+  public setter and `= value` are kept), a method or constructor becomes an operation, the
+  visibility (`public`, `private`, `protected`, `internal` = package) is kept. `List<Item>`, `Item[]`
+  and `Item?` give the type `Item` with multiplicity `*` / `0..1`; a type the program does not know
+  (`decimal`, `Dictionary<string, int>`, ...) is added to Diagram > Data types, so it stays valid in
+  every type list. Method bodies are not read. Left out, and listed in the message after the
+  import: interface properties, events, indexers, operators, finalizers, delegates. Partial
+  classes are merged, nested classes become separate elements, and the base class / interfaces
+  of a class are ignored (no generalization lines). Import is one undo step.
 * File > Export diagram as PNG: the current diagram as a PNG at twice the screen size, drawn on a
   white page in the light theme whatever theme the editor is in (the file carries its print size, so
   Word places it at normal size). The image is cut to exactly what is drawn, plus a margin, so
