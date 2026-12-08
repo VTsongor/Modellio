@@ -11,7 +11,7 @@ Windows and Linux.
 | Use case | actor (primary / secondary, stereotype), use case (with extension points), system boundary | association, include, extend (extension point + condition), generalization |
 | Sequence | lifeline (`name : Type`), activation box on a lifeline, combined fragment alt / opt / loop / par (draggable operand dividers) | synchronous, asynchronous, return, self message, create (to the lifeline head), destroy (ends in an X) |
 | Activity | initial, action, call activity, accept event, time event, send signal, decision / merge, fork / join, object node, pin, final, flow final, partition (swimlane), interruptible region | control flow (guard), object flow, exception flow |
-| State machine | initial, state (entry / do / exit, internal activities), composite state with 1-4 regions, submachine state, decision, fork / join, history H / H\*, entry / exit points, final, terminate | transition (event [guard] / action) |
+| State machine | initial, state (entry / do / exit, internal activities), state / composite state with any number of regions (each holds its own elements), submachine state, decision, fork / join, history H / H\*, entry / exit points, final, terminate | transition (event [guard] / action) |
 
 Every diagram can also have notes and constraints (`{OCL text}`), attached to any element.
 
@@ -72,7 +72,18 @@ one (File > Open) to begin; the menus and buttons that need a project are greyed
 * Sequence diagrams: connect two lifelines with a message. A synchronous call is a solid line with a
   filled arrowhead and it gets its answer by itself: a Return message (dashed line, open arrowhead)
   is drawn a little below it. What the call returns is the "Returns" field in the call's Properties
-  (or the Return message's own name); it can stay empty. Deleting the call deletes its return too.
+  (or the Return message's own name); it can stay empty.
+  **Calling an operation:** if the receiving lifeline has a type that is a class with operations
+  (its own or inherited through generalization / realization), or has no type but is named like
+  such a class, the operations are offered in two places. (1) Right after you draw a call (Sync,
+  Async or Create), the name box opens on the diagram with the list of the operations under it;
+  the same happens on double-click or F2 on a call. Click one (or use the arrow keys and Enter)
+  and the message gets its name and its parameter names as the arguments, in one undo step.
+  Typing narrows the list down (any part of the name, case does not matter); a name that is
+  not an operation can still be typed and is taken as it is (Enter); Esc cancels. (2) The Name
+  box in the Properties panel is the same list. For a call to a class without operations, or
+  to a lifeline without a type, nothing opens by itself and the name is typed as before.
+  Deleting the call deletes its return too.
   An asynchronous call is a solid line with an open arrowhead. Create (solid, open arrowhead,
   ends at the head of the new lifeline) and destroy (solid, open arrowhead, ends in an X on the
   lifeline) are drawn with their stereotype. A message to the same lifeline is drawn as a loop.
@@ -89,9 +100,50 @@ one (File > Open) to begin; the menus and buttons that need a project are greyed
   dragging from a row still moves the element.
 * Rename with F2 or a double-click. Right-click for the context menu (rename, clipboard, bring to
   front / send to back, straighten line, ...).
-* Move elements with the mouse or the arrow keys (Shift = 10 px). Move a composite state or
-  partition and everything inside it moves along; entry / exit points snap onto the border of
-  their state and move with it.
+* Move elements with the mouse or the arrow keys (Shift = 10 px). Move a state or partition
+  and everything inside it moves along.
+* **Free or inside, decided by where the pointer is.** With a tool active, move the pointer over
+  the diagram: over empty canvas the new element will be *free* (it belongs to no state); over a
+  state, composite state, partition, interruptible region or system boundary that element is
+  highlighted (outline and a tint) and the status line says what will happen, e.g. "Final node:
+  goes inside A, region 2. Click to place it." A state with several regions highlights the one
+  region under the pointer, so the element lands in that region and not across the line. This
+  applies to the elements that belong there: in a state the other states and the pseudo-states
+  (initial, final, terminate, choice, fork / join, history), in a partition or region the
+  activity nodes, in a system boundary the use cases (an actor is never put inside the boundary,
+  so nothing is highlighted for it). The element is placed inside the highlighted part (below
+  its title band; the container only grows if the element really does not fit). Pins and entry /
+  exit points highlight the element they go on and show a marker where they will sit on its
+  border. The Region tool shows the dashed line it will add. Esc cancels, and the highlight
+  disappears when the pointer leaves the diagram.
+* **Moving things in and out.** Drag an existing element the same way: while it is over another
+  state / region / partition the target is highlighted ("Let go to drop it there"), and on
+  release it is inside it; drop it on empty canvas and it is free again; drop it into another
+  region of the same state and it moves to that region. Moving it inside the one it is already in
+  highlights nothing. A drop is one undo step. What is inside an element is part of it: it moves
+  with it (also the contents of every region) and is listed below it in the model explorer. A simple state that has something inside it (or more than one region) is drawn
+  like a composite state: name on top, body below.
+* **Pins, entry points and exit points sit ON an element.** Click on an action (or call
+  activity, accept event, send signal, time event) with the Pin tool, or on a state with the
+  Entry / Exit point tool, and it snaps onto the nearest border of that element; clicking on empty
+  canvas does not place one (the status line says why). It stays on that border when the element is
+  moved, resized or aligned, is deleted with it and is copied with it. Drag it to slide it along
+  the border, round the corner, or onto another element; the arrow keys slide it too. A pin has a
+  Direction (Input / Output) in the Properties panel, drawn as an arrow inside the pin: into
+  the action for an input pin, out of it for an output pin. Old files: pins are attached to the
+  element they sat on when the file is opened.
+* **Regions of a state:** choose the **Region** tool in the palette (State machine diagram, under
+  States) and click on a state: a dashed line is drawn where you click and the state gets one more
+  region. Each region has room for a state (90 px): the line is moved down a little if you
+  clicked near the top of a region, and what lies below it moves down if there is not enough room
+  under the line. Click again for more regions (also between two others). Undo takes the last one
+  away. The Regions box in the Properties panel (simple and composite states, 1 to 20) does the
+  same by number: a new region is added below the others and what is already inside stays where
+  it is. Each region holds its own elements: an element belongs to the
+  region it lies in, and the model explorer shows a Region node for each. Select the state and
+  drag the small square handles on its right edge to move the dividers (regions stay at least
+  24 px tall and the other dividers do not move). With fewer regions the last ones are merged
+  into the one above.
 
 ### Properties panel (right side)
 
@@ -128,8 +180,8 @@ Select an element or a link to edit it. The panel shows the fields that element 
   operator of a combined fragment (alt, opt, loop, par), "Refers to" of a submachine state once it
   is set, the visibility, the number of regions and the orientation of a fork.
 * Enumeration: literal list. Fragment: operands with guards. Use case: extension points. Actor:
-  stereotype (primary / secondary). State: entry / do / exit and internal activities; composite
-  state: number of regions (1-4).
+  stereotype (primary / secondary). State and composite state: entry / do / exit and internal
+  activities, number of regions (1-20). Pin: direction (Input / Output) and the action it is on.
 * Links: label, guard, action, arguments, role names, multiplicities, navigability, role
   visibility and qualifier, depending on the link.
 * Fill and line colours of an element.
@@ -154,8 +206,10 @@ The switch is saved with the project and is part of undo / redo. PNG and SVG exp
 
 ### Model explorer, palette, tabs
 
-* Model explorer (left): all diagrams and elements, with a filter box. Click an element to jump
-  to it. Right-click a diagram to rename, duplicate or delete it.
+* Model explorer (left): all diagrams and elements, with a filter box. What lies inside a state,
+  partition or boundary is listed below it (a state with several regions has a Region node for
+  each), and pins and entry / exit points are listed below the element they sit on; while the
+  filter is used the list is flat. Click an element to jump to it. Right-click a diagram to rename, duplicate or delete it.
 * The Diagram menu also has Data types... and Rename project.
 * Drag the thin separators between the explorer, palette, canvas and properties panel to resize
   them. The View menu hides and shows them.

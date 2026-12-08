@@ -92,6 +92,9 @@ SHAPE_KINDS = {
                   "name": "Leave", "named": True, "fixed": True},
     "terminate": {"title": "Terminate", "w": 24, "h": 24, "geom": "ellipse",
                   "name": "", "fixed": True},
+    # not an element: a tool that puts a region (a dashed divider) into the state clicked on
+    "stateregion": {"title": "Region", "w": 0, "h": 0, "geom": "rect", "name": "",
+                    "tool": True},
     "note": {"title": "Note", "w": 150, "h": 70, "geom": "rect", "name": ""},
     "constraint": {"title": "Constraint", "w": 200, "h": 56, "geom": "rect", "name": ""},
 }
@@ -102,6 +105,20 @@ BORDER_KINDS = ("pin", "entrypoint", "exitpoint")
 ACTIVITY_NODES = ("action", "callactivity", "acceptevent", "sendsignal", "timeevent",
                   "object")
 STATE_NODES = ("state", "composite", "submachine")
+# which elements a border element (pin, entry / exit point) can sit on
+PIN_HOSTS = tuple(k for k in ACTIVITY_NODES if k != "object")
+BORDER_HOSTS = {"pin": PIN_HOSTS, "entrypoint": STATE_NODES, "exitpoint": STATE_NODES}
+# what an element can hold when something is placed with a click inside it
+STATE_CHILDREN = ("state", "composite", "submachine", "initial", "final", "terminate",
+                  "decision", "fork", "history", "deephistory")
+ACTIVITY_CHILDREN = ("initial", "action", "callactivity", "decision", "fork", "final",
+                     "flowfinal", "acceptevent", "timeevent", "sendsignal", "object")
+HOLDERS = {"state": STATE_CHILDREN, "composite": STATE_CHILDREN,
+           "partition": ACTIVITY_CHILDREN, "region": ACTIVITY_CHILDREN,
+           "boundary": ("usecase",)}
+REGION_H = 90          # height of a region that is added to a state (room for a state in it)
+REGION_MIN = 24        # no region is made thinner than this
+MAX_REGIONS = 20
 
 LINK_KINDS = {
     "association": {"title": "Association", "dash": False, "src": "none", "dst": "none", "label": ""},
@@ -146,7 +163,7 @@ DIAGRAM_TYPES = {
                             ("Partitions and regions", ["partition", "region"])],
                  "links": ["flow", "objectflow", "exception"]},
     "state": {"title": "State machine diagram", "link_group": "Transitions",
-              "groups": [("States", ["state", "composite", "submachine"]),
+              "groups": [("States", ["state", "composite", "submachine", "stateregion"]),
                          ("Pseudo-states", ["initial", "final", "terminate", "decision",
                                             "fork", "history", "deephistory"]),
                          ("Entry and exit points", ["entrypoint", "exitpoint"])],
@@ -170,7 +187,12 @@ SHAPE_PROPS = {
     "operands": [{"guard": ""}], "entry": "", "doact": "", "exit": "",
     "fill": None, "line": None, "show_attrs": True, "show_ops": True,
     "regions": 1, "ext_points": [],
-    "host": None,        # activation box: the id of the lifeline it sits on
+    "cuts": [],          # state: where regions 2..n begin (px below the title band); [] = evenly
+    "host": None,        # activation box: the id of the lifeline it sits on;
+                         # pin / entry / exit point: the id of the element it sits on
+    "side": "left",      # pin / entry / exit point: the border it sits on (left right top bottom)
+    "pos": 0.5,          # ... and how far along that border (0 .. 1)
+    "dir": "in",         # pin: "in" (input) or "out" (output)
     "manual": False,     # made smaller than its text by hand: keep that size (switch off)
     "free": None,        # [w, h] the element had before the switch fitted it (to go back)
 }
@@ -485,6 +507,8 @@ def state_lines(s):
 
 # ---------------------------------------------------------------------------
 class Shape:
+    nested = 0        # how many elements lie inside this one (set by Diagram.refresh)
+
     def __init__(self, sid, kind, x, y, w=None, h=None, fit=True, **props):
         info = SHAPE_KINDS[kind]
         self.id = sid
@@ -524,17 +548,18 @@ class Shape:
             for sec in secs:
                 need += [MEASURE(t) + 20 for t, _ in sec["rows"]]
             nw = max(need)
-        elif self.kind == "state":
+        elif self.kind == "state" and not self.compound():
             lines = state_lines(self)
             if lines:
                 nh = 34 + LINE_H * len(lines) + 8
                 nw = max(MEASURE(t) for t in lines) + 24
         elif self.kind == "lifeline":
             nw = MEASURE(self.display_name(), True) + 24
-        elif self.kind == "composite":
+        elif self.kind in ("composite", "state"):          # (a state with regions / content)
             lines = state_lines(self)
             nw = max([MEASURE(self.name, True) + 40] + [MEASURE(t) + 40 for t in lines])
-            nh = self.title_band()[1] + 40 * max(1, self.regions)
+            cuts = self.stored_cuts()
+            nh = self.state_head() + (cuts[-1] + 40 if cuts else 40 * max(1, self.regions))
         elif self.kind == "submachine":
             nw = MEASURE(self.display_name(), True) + 56
         elif self.kind == "object":
@@ -589,13 +614,57 @@ class Shape:
             return "%s : %s" % (self.name, self.typ)
         return self.name
 
+    # ---- states with regions / content -------------------------------------------------
+    def compound(self):
+        """True for a state drawn with its name on top and a body below (a composite state, or a
+        simple state that has regions or something inside it)."""
+        return self.kind == "composite" or (
+            self.kind == "state" and (self.regions > 1 or self.nested > 0))
+
+    def state_head(self):
+        """Height of the title band (name + entry / do / exit lines) of a compound state."""
+        return 34 + LINE_H * len(state_lines(self))
+
+    def stored_cuts(self):
+        """The dragged region dividers, if they are usable (right number, rising order)."""
+        n = max(1, self.regions)
+        c = self.cuts
+        if (n > 1 and len(c) == n - 1 and all(isinstance(v, (int, float)) and v > 0 for v in c)
+                and all(a < b for a, b in zip(c, c[1:]))):
+            return list(c)
+        return None
+
+    def region_cuts(self):
+        """Where regions 2..n of a state begin, in px below its title band. Evenly spaced until
+        a divider is dragged (or a region is added); never closer than REGION_MIN."""
+        n = max(1, self.regions)
+        if n == 1:
+            return []
+        body = max(1.0, self.h - self.state_head())
+        c = self.stored_cuts()
+        if c:
+            out, limit = [], body
+            for v in reversed(c):
+                v = min(v, limit - REGION_MIN)
+                out.insert(0, v)
+                limit = v
+            if out[0] > 0:
+                return out
+        return [body * i / n for i in range(1, n)]
+
+    def region_at(self, y):
+        """0-based number of the region of this state that height y (canvas units) lies in."""
+        cuts = self.region_cuts()
+        off = y - self.y - self.state_head()
+        return sum(1 for c in cuts if off >= c)
+
     def title_band(self):
         """('top' | 'left', size): the strip of a container that reacts to clicks."""
         k = self.kind
         if k == "partition":
             return ("left", 28) if self.w > self.h else ("top", 28)
-        if k == "composite":
-            return ("top", 34 + LINE_H * len(state_lines(self)))
+        if k == "composite" or (k == "state" and self.compound()):
+            return ("top", self.state_head())
         if k == "region":
             return ("top", 22)
         return ("top", 26)
@@ -843,6 +912,8 @@ class Diagram:
         return next((l for l in self.links if l.id == lid), None)
 
     def remove_shape(self, shape):
+        for b in self.attached(shape):               # its pins / entry / exit points go with it
+            self._drop(b)
         if shape.kind == "lifeline":                  # its boxes go with it
             for b in self.boxes_of(shape):
                 self._drop(b)
@@ -873,7 +944,7 @@ class Diagram:
     def ordered_shapes(self):
         back, mid, boxes, front = [], [], [], []
         for s in self.shapes:
-            if SHAPE_KINDS[s.kind].get("container"):
+            if SHAPE_KINDS[s.kind].get("container") or (s.kind == "state" and s.nested):
                 back.append(s)
             elif s.kind == "activation":
                 boxes.append(s)
@@ -1098,18 +1169,231 @@ class Diagram:
         lifeline itself."""
         return _seq_x(shape, other)
 
+    # ---- pins, entry / exit points: they sit on the border of one element -----------------
     def attached(self, host):
-        """Pins / entry and exit points sitting on the border of a shape: they move with it."""
-        if host.kind in ACTIVITY_NODES:
-            want = ("pin",)
-        elif host.kind in STATE_NODES:
-            want = ("entrypoint", "exitpoint")
+        """The pins / entry / exit points that sit on 'host'."""
+        return [s for s in self.shapes if s.kind in BORDER_KINDS and s.host == host.id]
+
+    def host_near(self, kind, x, y, margin=12):
+        """The element a pin / entry / exit point at (x, y) would sit on: the smallest element
+        of the right kind that holds the point (or is closer than 'margin' to it)."""
+        best = None
+        for h in self.shapes:
+            if (h.kind in BORDER_HOSTS.get(kind, ()) and h.x - margin <= x <= h.x + h.w + margin
+                    and h.y - margin <= y <= h.y + h.h + margin):
+                if best is None or h.w * h.h < best.w * best.h:
+                    best = h
+        return best
+
+    @staticmethod
+    def border_spot(host, x, y):
+        """(side, position 0..1) of the point of host's border that is nearest to (x, y)."""
+        near = [(abs(x - host.x), "left"), (abs(host.x + host.w - x), "right"),
+                (abs(y - host.y), "top"), (abs(host.y + host.h - y), "bottom")]
+        side = min(near, key=lambda t: t[0])[1]
+        if side in ("left", "right"):
+            pos = (y - host.y) / host.h if host.h else 0.5
         else:
-            return []
-        return [s for s in self.shapes
-                if s.kind in want and s is not host
-                and host.x - 12 <= s.cx <= host.x + host.w + 12
-                and host.y - 12 <= s.cy <= host.y + host.h + 12]
+            pos = (x - host.x) / host.w if host.w else 0.5
+        return side, min(max(pos, 0.0), 1.0)
+
+    @staticmethod
+    def border_center(host, side, pos, size):
+        """Where the centre of a border element of this size is, for a side and position."""
+        length = host.h if side in ("left", "right") else host.w
+        m = min(0.5, (size / 2 + 3) / max(1.0, length))             # stay off the corners
+        pos = min(max(pos, m), 1 - m)
+        if side == "left":
+            return host.x, host.y + pos * host.h
+        if side == "right":
+            return host.x + host.w, host.y + pos * host.h
+        if side == "top":
+            return host.x + pos * host.w, host.y
+        return host.x + pos * host.w, host.y + host.h
+
+    def bind_border(self, s, host, x, y):
+        """Put s on the border of host, on the side nearest to (x, y), and keep it there."""
+        s.side, s.pos = self.border_spot(host, x, y)
+        s.host = host.id
+        self.place_border(s, host)
+
+    def place_border(self, s, host=None):
+        """Move s to where its side / position on the host put it."""
+        host = host or self.get(s.host)
+        if host is None:
+            return
+        cx, cy = self.border_center(host, s.side, s.pos, max(s.w, s.h))
+        s.x, s.y = cx - s.w / 2, cy - s.h / 2
+
+    def add_border(self, kind, host, x, y):
+        """A pin / entry point / exit point on the border of host (near the point x, y)."""
+        s = self.add_shape(kind, x, y)
+        self.bind_border(s, host, x, y)
+        return s
+
+    def refresh(self):
+        """Keep what depends on the layout in order: border elements stay on their element, and
+        every state knows how many elements lie inside it. Cheap; called before drawing."""
+        for s in self.shapes:
+            if s.kind in BORDER_KINDS and s.host is not None:
+                host = self.get(s.host)
+                if host is None:
+                    s.host = None                    # (its element is gone: it stays where it is)
+                else:
+                    self.place_border(s, host)
+        for h in self.shapes:
+            if h.kind == "state":
+                h.nested = len(self.contents_of(h))
+
+    # ---- containment -------------------------------------------------------------------
+    def contents_of(self, container):
+        """The shapes that lie completely inside a container (pins and the like excluded:
+        they belong to the element they sit on)."""
+        out = []
+        for s in self.shapes:
+            if s is container or s.kind in BORDER_KINDS:
+                continue
+            if (s.x >= container.x and s.y >= container.y and
+                    s.x + s.w <= container.x + container.w and
+                    s.y + s.h <= container.y + container.h):
+                out.append(s)
+        return out
+
+    def children_of(self, container):
+        """Everything that goes along when a container is moved: what lies inside it, and the
+        pins / entry / exit points sitting on it or on those things."""
+        out = self.contents_of(container)
+        ids = {container.id} | {s.id for s in out}
+        for s in self.shapes:
+            if s.kind not in BORDER_KINDS:
+                continue
+            if s.host is not None:
+                if s.host in ids:
+                    out.append(s)
+            elif (s.x >= container.x and s.y >= container.y and s.x + s.w <= container.x + container.w
+                  and s.y + s.h <= container.y + container.h):
+                out.append(s)                         # (a loose one from an old file)
+        return out
+
+    def parent_of(self, shape):
+        """The element a shape belongs to, for the Explorer: the element a pin sits on, or the
+        smallest state / partition / ... that has the shape completely inside it (else None)."""
+        if shape.kind in BORDER_KINDS and shape.host is not None:
+            return self.get(shape.host)
+        best = None
+        for h in self.shapes:
+            if h is shape or h.kind not in HOLDERS or shape.kind in ("lifeline", "activation"):
+                continue
+            if (shape.x >= h.x and shape.y >= h.y and shape.x + shape.w <= h.x + h.w
+                    and shape.y + shape.h <= h.y + h.h and h.w * h.h > shape.w * shape.h):
+                if best is None or h.w * h.h < best.w * best.h:
+                    best = h
+        return best
+
+    def holder_at(self, kind, x, y, exclude=()):
+        """The smallest element that a shape of this kind, placed (or dropped) at (x, y), goes
+        inside. 'exclude' are ids that cannot be it (the shape itself and what it carries)."""
+        best = None
+        for h in self.shapes:
+            if h.id in exclude:
+                continue
+            if kind in HOLDERS.get(h.kind, ()) and h.contains(x, y):
+                if best is None or h.w * h.h < best.w * best.h:
+                    best = h
+        return best
+
+    def region_index(self, holder, y):
+        """Which region of a state the height y is in (None when it has only one region)."""
+        if holder.kind in ("state", "composite") and holder.regions > 1:
+            return holder.region_at(y)
+        return None
+
+    def body_rect(self, holder, region=None):
+        """(x0, y0, x1, y1): the area of a holder that things are put in - below its title band,
+        and only the given region of a state."""
+        x1, y1 = holder.x + holder.w, holder.y + holder.h
+        if holder.kind in ("state", "composite"):
+            head = holder.state_head()
+            top = holder.y + head
+            if region is not None:
+                cuts = holder.region_cuts()
+                if region > 0:
+                    top = holder.y + head + cuts[region - 1]
+                if region < len(cuts):
+                    y1 = holder.y + head + cuts[region]
+            return holder.x, top, x1, y1
+        side, size = holder.title_band()
+        return (holder.x + (size if side == "left" else 0),
+                holder.y + (size if side == "top" else 0), x1, y1)
+
+    def state_at(self, x, y):
+        """The smallest state / composite state that holds the point (x, y)."""
+        best = None
+        for h in self.shapes:
+            if h.kind in ("state", "composite") and h.contains(x, y):
+                if best is None or h.w * h.h < best.w * best.h:
+                    best = h
+        return best
+
+    def push_down(self, st, at, delta):
+        """Make room inside a state: everything below 'at' (px below its title band) moves down
+        by delta, the dividers below it too, and the state gets taller."""
+        base = st.y + st.state_head() + at
+        for c in self.contents_of(st):
+            if c.cy >= base:
+                c.y += delta
+        st.cuts = [v + delta if v >= at else v for v in st.cuts]
+        st.h += delta
+
+    def region_line(self, st, y):
+        """Where (px below the title band) a divider clicked at height y would really go: not
+        closer than REGION_H to the top of its region, so that the new region has room."""
+        cuts = st.region_cuts()
+        off = y - st.y - st.state_head()
+        top = max([c for c in cuts if c <= off] or [0])
+        return max(off, top + REGION_H)
+
+    def add_region(self, st, y):
+        """Put a region into a state: a dashed divider where the user clicked (see region_line).
+        If the part under the line is too short, what is below it moves down. What lies below the
+        line becomes the new region."""
+        st.cuts = st.region_cuts()                # fix the current positions
+        body = st.h - st.state_head()
+        off = self.region_line(st, y)
+        bottom = min([c for c in st.cuts if c > y - st.y - st.state_head()] or [body])
+        if bottom - off < REGION_H:
+            self.push_down(st, bottom, REGION_H - (bottom - off))
+        st.cuts = sorted(st.cuts + [off])
+        st.regions = len(st.cuts) + 1
+        return True
+
+    def make_room(self, holder, child, pad=10):
+        """Put a shape completely inside its holder - below the title band, inside the one region
+        its centre is in. It is moved to fit; the holder (or the region) only gets bigger when the
+        shape does not fit."""
+        if holder.kind in ("state", "composite"):
+            top, left = holder.y + holder.state_head(), holder.x
+        else:
+            side, size = holder.title_band()
+            top = holder.y + (size if side == "top" else 0)
+            left = holder.x + (size if side == "left" else 0)
+        child.x = max(min(child.x, holder.x + holder.w - pad - child.w), left + pad)
+        holder.w = max(holder.w, child.x + child.w + pad - holder.x)
+        lo_abs, hi_abs = top, None                       # the vertical range it may use
+        if holder.kind in ("state", "composite") and holder.regions > 1:
+            holder.cuts = holder.region_cuts()           # fix the current positions
+            cuts = holder.cuts
+            r = sum(1 for c in cuts if child.cy - top >= c)
+            lo_abs = top + (cuts[r - 1] if r else 0)
+            hi_abs = top + cuts[r] if r < len(cuts) else None
+        bottom = hi_abs if hi_abs is not None else holder.y + holder.h
+        child.y = max(min(child.y, bottom - pad - child.h), lo_abs + pad)
+        if hi_abs is not None:                           # a region in the middle: it grows
+            need = child.y + child.h + pad - hi_abs
+            if need > 0:
+                self.push_down(holder, hi_abs - top, need)
+        else:
+            holder.h = max(holder.h, child.y + child.h + pad - holder.y)
 
     def shape_at(self, px, py):
         for s in reversed(self.ordered_shapes()):
@@ -1275,6 +1559,13 @@ class Diagram:
                 diagram._convert_old_boxes()
             diagram.align_boxes()
         diagram.freeze_links()            # files saved before fixed ends: fix them as drawn
+        for sh in diagram.shapes:         # pins / entry / exit points of old files: find their element
+            if sh.kind in BORDER_KINDS and (sh.host is None or diagram.get(sh.host) is None):
+                sh.host = None
+                host = diagram.host_near(sh.kind, sh.cx, sh.cy)
+                if host is not None:
+                    diagram.bind_border(sh, host, sh.cx, sh.cy)
+        diagram.refresh()
         return diagram
 
 
@@ -1308,6 +1599,43 @@ class Project:
         for n in names:
             lower.setdefault(n.lower(), n)
         return lower.get(name.lower())
+
+    def operations_for(self, life):
+        """(operations, class name) a message to this lifeline can call: the class it is typed as,
+        or - when it has no type - the class its own name says (a lifeline called "Customer")."""
+        cls = (life.typ or "").strip() or (life.name or "").strip()
+        return self.operations_of(cls), cls
+
+    def operations_of(self, class_name):
+        """The operations a message to an object of this class can call: [operation dict].
+        The class's own come first, then the ones it inherits (through generalization and
+        realization lines of the diagram it is drawn in). Upper / lower case of the name is
+        ignored; [] when no class, interface or data type has that name."""
+        name = (class_name or "").strip().lower()
+        out, seen = [], set()
+        if not name:
+            return out
+
+        def take(shape, diagram, visited):
+            if shape.id in visited:
+                return
+            visited.add(shape.id)
+            for o in shape.ops:
+                key = op_text(o)
+                if key not in seen:
+                    seen.add(key)
+                    out.append(o)
+            for l in diagram.links:                # up to the generalized / realized elements
+                if l.src == shape.id and l.kind in ("generalization", "realization"):
+                    up = diagram.get(l.dst)
+                    if up is not None and up.kind in ("class", "interface", "datatype"):
+                        take(up, diagram, visited)
+
+        for d in self.diagrams:
+            for s in d.shapes:
+                if s.kind in ("class", "interface", "datatype") and s.name.strip().lower() == name:
+                    take(s, d, set())
+        return out
 
     def to_dict(self):
         return {"format": "uml-editor", "version": 2, "name": self.name,

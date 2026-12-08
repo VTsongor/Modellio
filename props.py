@@ -115,6 +115,61 @@ class Form:
         self.r += 1
         return w
 
+    def spin(self, label, value, lo, hi, setter):
+        """A whole number between lo and hi (arrow buttons, or typed). Anything else is undone."""
+        self._label(label, self.r)
+        var = tk.StringVar(value=str(value))
+        last = [value]
+
+        def commit(_e=None):
+            try:
+                n = int(var.get())
+            except ValueError:
+                n = None
+            if n is None or not lo <= n <= hi:
+                var.set(str(last[0]))
+                return
+            if n != last[0]:
+                last[0] = n
+                setter(n)
+
+        w = ttk.Spinbox(self.p, from_=lo, to=hi, width=6, textvariable=var, command=commit)
+        w.grid(row=self.r, column=1, sticky="w", pady=3)
+        w.bind("<Return>", commit)
+        w.bind("<FocusOut>", commit)
+        self.r += 1
+        return w
+
+    def method_combo(self, label, value, ops, setter, pick, hint=""):
+        """The name of a message: a list of the receiver's operations (shown as their signatures),
+        in which a name can still be typed. Choosing an operation puts its name in the box and
+        calls pick(operation)."""
+        self._label(label, self.r)
+        texts = [op_text(o) for o in ops]
+        var = tk.StringVar(value=value)
+        w = ttk.Combobox(self.p, textvariable=var, values=texts)
+        w.grid(row=self.r, column=1, sticky="ew", pady=3)
+
+        def changed(*_):
+            if var.get() not in texts:                 # (a signature is the list being used)
+                setter(var.get())
+
+        def picked(_e):
+            i = w.current()
+            if 0 <= i < len(ops):
+                pick(ops[i])
+                var.set(ops[i]["name"])
+
+        var.trace_add("write", changed)
+        w.bind("<<ComboboxSelected>>", picked)
+        self.r += 1
+        if hint:
+            tk.Label(self.p, text=hint, bg=theme.C["panel"], fg=theme.C["muted"],
+                     wraplength=theme.px(250), justify="left", anchor="w").grid(
+                         row=self.r, column=1, sticky="w")
+            self.r += 1
+        return w
+
     def check(self, label, value, setter):
         var = tk.BooleanVar(value=bool(value))
         cb = ttk.Checkbutton(self.p, text=label, variable=var, command=lambda: setter(var.get()))
@@ -195,6 +250,28 @@ class PropertiesPanel(tk.Frame):
 
     def _setter(self, obj, attr):
         return lambda v: self.app.set_attr(obj, attr, v)
+
+    def _name_and_args(self, f, l, dst):
+        """The Name and Arguments rows of a message. When the receiving lifeline is typed as a
+        class that has operations (own or inherited), Name is a list of them."""
+        app = self.app
+        host = app.current.host_of(dst)
+        ops, cls = app.project.operations_for(host) if host is not None else ([], "")
+        holder = {}
+        if ops:
+            f.method_combo("Name", l.label, ops, self._setter(l, "label"),
+                           lambda op: self._pick_method(l, op, holder.get("args")),
+                           hint="Operations of %s: pick one, or type a name." % cls)
+        else:
+            f.entry("Name", l.label, self._setter(l, "label"))
+        holder["args"] = f.entry("Arguments", l.args, self._setter(l, "args"))
+        return holder["args"]
+
+    def _pick_method(self, l, op, args_entry):
+        """The operation chosen for a message (see App.pick_method); the Arguments box shows it."""
+        self.app.pick_method(l, op)
+        if args_entry is not None:
+            args_entry.setvar(str(args_entry.cget("textvariable")), l.args)
 
     def _member_editor(self, key):
         ed = {"attrs": getattr(self, "_attr_editor", None), "ops": getattr(self, "_ops_editor", None),
@@ -349,9 +426,16 @@ class PropertiesPanel(tk.Frame):
         if k == "submachine":
             f.combo("Refers to", s.typ, app.composite_names,
                     self._setter(s, "typ"), editable=True, required=True)
-        if k == "composite":
-            f.combo("Regions", str(s.regions), ["1", "2", "3", "4"],
-                    lambda v: app.set_regions(s, v))
+        if k in ("state", "composite"):
+            f.spin("Regions", s.regions, 1, model.MAX_REGIONS, lambda v: app.set_regions(s, v))
+        if k == "pin":
+            host = app.current.get(s.host)
+            f.combo("Direction", s.dir, None, self._setter(s, "dir"),
+                    options=[("in", "Input"), ("out", "Output")])
+            f.info("On action", (host.name or host.kind) if host else "(none)")
+        if k in ("entrypoint", "exitpoint"):
+            host = app.current.get(s.host)
+            f.info("On state", (host.name or host.kind) if host else "(none)")
         if k == "fork":
             horizontal = s.w >= s.h
             f.combo("Orientation", "Horizontal" if horizontal else "Vertical",
@@ -415,6 +499,12 @@ class PropertiesPanel(tk.Frame):
     def _geometry(self, body, s):
         app = self.app
         c = theme.C
+        if s.kind in model.BORDER_KINDS and s.host is not None:
+            self.spins = None
+            tk.Label(body, text="Sits on the border of its element: drag it along the border "
+                     "(or use the arrow keys).", bg=c["panel"], fg=c["muted"], anchor="w",
+                     justify="left", wraplength=theme.px(230)).pack(fill="x")
+            return
         grid = tk.Frame(body, bg=c["panel"])
         grid.pack(fill="x")
         spins = {}
@@ -450,15 +540,13 @@ class PropertiesPanel(tk.Frame):
             f.entry("Guard", l.guard, self._setter(l, "guard"))
             f.entry("Action", l.action, self._setter(l, "action"))
         elif k in ("sync", "async"):
-            f.entry("Name", l.label, self._setter(l, "label"))
-            f.entry("Arguments", l.args, self._setter(l, "args"))
+            args = self._name_and_args(f, l, dst)
             f.entry("Guard", l.guard, self._setter(l, "guard"))
             back = d.link_by_id(l.reply) if (k == "sync" and l.reply) else None
             if back is not None:               # the value the call gives back (may stay empty)
                 f.entry("Returns", back.label, self._setter(back, "label"))
         elif k in ("create", "destroy"):
-            f.entry("Name", l.label, self._setter(l, "label"))
-            f.entry("Arguments", l.args, self._setter(l, "args"))
+            self._name_and_args(f, l, dst)
         elif k == "return":
             f.entry("Returns", l.label, self._setter(l, "label"))
         elif k in ("flow", "objectflow"):

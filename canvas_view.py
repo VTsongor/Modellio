@@ -38,6 +38,8 @@ class CanvasView(tk.Frame):
         self.pending = None
         self.guides = []
         self.hover = None
+        self.drop = None          # where a shape being placed / dragged would go (highlighted)
+        self._drop_msg = None
         self.inline = None
         self._region = None
         self._drag_id = 0
@@ -58,7 +60,7 @@ class CanvasView(tk.Frame):
         cv.bind("<B1-Motion>", self.on_drag)
         cv.bind("<ButtonRelease-1>", self.on_release)
         cv.bind("<Motion>", self.on_motion)
-        cv.bind("<Leave>", lambda e: self.app.set_cursor_pos(None))
+        cv.bind("<Leave>", self.on_leave)
         cv.bind("<Double-Button-1>", self.on_double)
         cv.bind("<Button-3>", self.on_context)
         if sys.platform == "darwin":
@@ -114,6 +116,8 @@ class CanvasView(tk.Frame):
         self.drag = None
         self.guides = []
         self.hover = None
+        self.drop = None
+        self._drop_msg = None
         self._set_cursor("crosshair" if tool != "select" else "")
         self.draw_ov()
 
@@ -138,6 +142,7 @@ class CanvasView(tk.Frame):
         if d is None:
             return
         c = self.canvas
+        d.refresh()                        # pins stay on their element; states know their content
         for s in d.shapes:
             s.fit()
         d.align_boxes()                    # the boxes stay on their lifelines
@@ -157,6 +162,28 @@ class CanvasView(tk.Frame):
         c.delete("ov")
         draw_overlay(c, self.scale, self.diagram, self.selection, theme.C, self._extra)
         c.tag_raise("ov")
+
+    def _draw_drop(self, c, z):
+        """The element a shape would go into: outlined, with the part it goes in (the region of
+        a state) tinted; the dashed line of a new region; the spot of a pin on its border."""
+        C = theme.C
+        dp = self.drop
+        h = dp["holder"]
+        k = theme.px(3)
+        if dp.get("rect"):
+            x0, y0, x1, y1 = dp["rect"]
+            c.create_rectangle(x0 * z, y0 * z, x1 * z, y1 * z, outline="", fill=C["accent_soft"],
+                               stipple="gray25", tags="ov")
+        c.create_rectangle(h.x * z - k, h.y * z - k, (h.x + h.w) * z + k, (h.y + h.h) * z + k,
+                           outline=C["accent"], width=3, tags="ov")
+        if dp.get("line") is not None:
+            c.create_line(h.x * z, dp["line"] * z, (h.x + h.w) * z, dp["line"] * z,
+                          fill=C["accent"], width=2, dash=(6, 3), tags="ov")
+        if dp.get("mark"):
+            mx, my = dp["mark"]
+            r = theme.px(8)
+            c.create_rectangle(mx * z - r, my * z - r, mx * z + r, my * z + r,
+                               outline=C["accent"], width=2, tags="ov")
 
     def _extra(self, c, z):
         C = theme.C
@@ -183,6 +210,8 @@ class CanvasView(tk.Frame):
                     c.create_rectangle(*box, outline=C["accent"], fill=C["accent_soft"],
                                        stipple="gray25", tags="ov")
                     c.create_rectangle(*box, outline=C["accent"], width=1.5, tags="ov")
+        if self.drop is not None:
+            self._draw_drop(c, z)
         if self.pending:
             self._draw_pending(c, z)
         if self.hover is not None:
@@ -338,10 +367,14 @@ class CanvasView(tk.Frame):
         if len(self.selection) != 1 or not isinstance(self.selection[0], Shape):
             return None
         s = self.selection[0]
-        if s.kind != "fragment":
+        if s.kind == "fragment":
+            offsets = model.operand_splits(s)
+        elif s.kind in ("state", "composite") and s.compound() and s.regions > 1:
+            offsets = [s.state_head() + c for c in s.region_cuts()]
+        else:
             return None
         r = theme.px(7) / self.scale
-        for i, off in enumerate(model.operand_splits(s)):
+        for i, off in enumerate(offsets):
             if abs(x - (s.x + s.w - 14)) <= r and abs(y - (s.y + off)) <= r:
                 return i + 1
         return None
@@ -398,6 +431,13 @@ class CanvasView(tk.Frame):
             self.redraw()
             return
         sp = self._split_handle_at(x, y)
+        if sp and self.selection[0].kind in ("state", "composite"):      # a region divider
+            s = self.selection[0]
+            self._drag_id += 1
+            self.app.touch(("rsplit", self._drag_id))
+            s.cuts = s.region_cuts()                           # fix the current positions
+            self.drag = {"type": "rsplit", "shape": s, "i": sp, "moved": True}
+            return
         if sp:
             s = self.selection[0]
             self._drag_id += 1
@@ -425,6 +465,10 @@ class CanvasView(tk.Frame):
                 return
             if s not in self.selection:
                 self.select([s])
+            if (s.kind in model.BORDER_KINDS and s.host is not None and len(self.selection) == 1
+                    and d.get(s.host) is not None):          # a pin slides along its element
+                self.drag = {"type": "slide", "shape": s, "moved": False, "x0": x, "y0": y}
+                return
             self._start_move(s, x, y)
             self.drag["member"] = model.member_at(s, x, y)      # a row of a class, if on one
             return
@@ -446,25 +490,30 @@ class CanvasView(tk.Frame):
         self.drag = {"type": "band", "x0": x, "y0": y, "x1": x, "y1": y, "shift": shift,
                      "base": list(self.selection)}
 
+    def _followers(self, s):
+        """The shapes that go along when s is moved: what lies inside a container (or a state with
+        something in it), and the pins / entry / exit points sitting on s."""
+        d = self.diagram
+        if SHAPE_KINDS[s.kind].get("container") or s.nested:
+            return d.children_of(s)
+        return d.attached(s)
+
     def _start_move(self, pressed, x, y):
         d = self.diagram
         moving = []
         for s in self.shapes_selected():
             moving.append(s)
-            if SHAPE_KINDS[s.kind].get("container"):
-                for ch in d.children_of(s):
-                    if ch not in moving:
-                        moving.append(ch)
-            else:
-                for ch in d.attached(s):          # pins, entry / exit points follow
-                    if ch not in moving:
-                        moving.append(ch)
+            for ch in self._followers(s):         # what is inside, pins, entry / exit points
+                if ch not in moving:
+                    moving.append(ch)
         ids = {s.id for s in moving}
         bends = [(l, [list(b) for b in l.bends]) for l in d.links
                  if l.bends and l.src in ids and l.dst in ids]
+        par = d.parent_of(pressed) if pressed.kind not in model.BORDER_KINDS else None
+        origin = None if par is None else (par.id, d.region_index(par, pressed.cy))
         self.drag = {"type": "move", "x0": x, "y0": y, "moved": False, "pressed": pressed,
                      "shapes": [(s, s.x, s.y) for s in moving], "bends": bends,
-                     "ids": ids}
+                     "ids": ids, "origin": origin}
 
     def on_drag(self, ev):
         dr = self.drag
@@ -521,6 +570,24 @@ class CanvasView(tk.Frame):
             else:
                 l.dst_anchor = self.diagram.get(l.dst).to_anchor(x, y)
             self.redraw()
+        elif t == "slide":
+            if not dr["moved"]:
+                if math.hypot(x - dr["x0"], y - dr["y0"]) * z < p3:
+                    return
+                dr["moved"] = True
+                self._drag_id += 1
+                self.app.touch(("slide", self._drag_id))
+            sh = dr["shape"]
+            host = self.diagram.host_near(sh.kind, x, y, margin=24) or self.diagram.get(sh.host)
+            self.diagram.bind_border(sh, host, x, y)
+            self.redraw()
+        elif t == "rsplit":
+            s, i = dr["shape"], dr["i"]
+            cuts, head = s.cuts, s.state_head()
+            lo = (cuts[i - 2] if i >= 2 else 0) + model.REGION_MIN
+            hi = (cuts[i] if i < len(cuts) else s.h - head) - model.REGION_MIN
+            cuts[i - 1] = min(max(self.snap(y) - s.y - head, lo), max(lo, hi))
+            self.redraw()
         elif t == "split":
             s, i = dr["shape"], dr["i"]
             ops = s.operands
@@ -553,7 +620,30 @@ class CanvasView(tk.Frame):
             s.x, s.y = sx + ddx, sy + ddy
         for l, orig in dr["bends"]:
             l.bends = [[b[0] + ddx, b[1] + ddy] for b in orig]
+        if len(self.selection) == 1 and pressed.kind not in model.BORDER_KINDS:
+            info = self._drop_target(pressed.kind, pressed.cx, pressed.cy, dr["ids"])
+            if info is not None and info["mode"] == "free":
+                info = None                                  # (nothing to say about moving it around)
+            elif info is not None and dr["origin"] == (info["holder"].id, info["region"]):
+                info = None                                  # (it stays in the one it is in)
+            self._set_drop(info, " Let go to drop it there.")
         self.redraw()
+
+    def _drop_moved(self, dr):
+        """A shape was dragged and let go: if its centre is over a state / partition ... it goes
+        inside it (moved inside, the holder grows only if it must); the things it carries move
+        along with it."""
+        d = self.diagram
+        s = dr["pressed"]
+        if len(self.selection) != 1 or s.kind in model.BORDER_KINDS or s not in d.shapes:
+            return
+        holder = d.holder_at(s.kind, s.cx, s.cy, dr["ids"])
+        if holder is None:
+            return
+        rel = [(ch, ch.x - s.x, ch.y - s.y) for ch, _x, _y in dr["shapes"] if ch is not s]
+        d.make_room(holder, s)
+        for ch, rx, ry in rel:                    # (what it carries keeps its place on it)
+            ch.x, ch.y = s.x + rx, s.y + ry
 
     def _apply_guides(self, dr, ddx, ddy):
         """Snap the moved group to the edges / centres of other shapes."""
@@ -627,7 +717,17 @@ class CanvasView(tk.Frame):
             if dr.get("moved"):
                 self._finish_link(self.diagram.shape_at(x, y), x, y)
             self.redraw()
-        elif t in ("move", "resize", "message", "bend", "split", "anchor"):
+        elif t in ("move", "resize", "message", "bend", "split", "anchor", "slide", "rsplit"):
+            if t == "move" and dr.get("moved"):
+                self._drop_moved(dr)
+            self.drop = None
+            self._drop_msg = None
+            if t == "move" and dr.get("moved"):          # a loose pin of an old file: find its element
+                for sh, _x, _y in dr["shapes"]:
+                    if sh.kind in model.BORDER_KINDS and sh.host is None:
+                        host = self.diagram.host_near(sh.kind, sh.cx, sh.cy)
+                        if host is not None:
+                            self.diagram.bind_border(sh, host, sh.cx, sh.cy)
             if t == "move" and not dr.get("moved") and not (ev.state & 0x1):
                 shape, row = dr["pressed"], dr.get("member")
                 if row is not None and shape in self.diagram.shapes:
@@ -642,9 +742,40 @@ class CanvasView(tk.Frame):
 
     # ------------------------------------------------------- new shapes
     def _finish_place(self, dr):
+        self.drop = None
+        self._drop_msg = None
         kind = dr["kind"]
         info = SHAPE_KINDS[kind]
         d = self.diagram
+        if info.get("tool"):                   # the Region tool: divide the state that was clicked
+            st = d.state_at(dr["x0"], dr["y0"])
+            if st is None:
+                self.app.set_status("Click on a state to put a region in it.")
+                self.draw_ov()
+                return
+            self.app.touch()
+            if not d.add_region(st, dr["y0"]):
+                self.app.set_status("There is no room for another region at that line - "
+                                    "click somewhere else, or make the state taller.")
+                return
+            st.fit()
+            self.select([st])
+            self.app.structure_changed()
+            self.app.set_status("Region added to %s (it has %d now). Drag the small squares on its "
+                                "right edge to move the dividers." % (st.name or "the state", st.regions))
+            if not self.sticky:
+                self.app.set_tool("select")
+            return
+        host = None
+        if kind in model.BORDER_HOSTS:         # a pin / entry / exit point sits ON an element
+            host = d.host_near(kind, dr["x0"], dr["y0"])
+            if host is None:
+                self.app.set_status(self.BORDER_HINT[kind])
+                self.draw_ov()
+                return
+        holder = None
+        if host is None and not dr["moved"] and kind not in ("activation",):
+            holder = d.holder_at(kind, dr["x0"], dr["y0"])   # a click inside a state, partition ...
         life = None
         if kind == "activation":               # a box always sits on a lifeline
             life = next((l for l in d.shapes if l.kind == "lifeline"
@@ -654,7 +785,9 @@ class CanvasView(tk.Frame):
                 self.draw_ov()
                 return
         self.app.touch()
-        if life is not None:
+        if host is not None:
+            shape = d.add_border(kind, host, dr["x0"], dr["y0"])
+        elif life is not None:
             if dr["moved"]:
                 top, bottom = sorted((self.snap(dr["y0"]), self.snap(dr["y1"])))
             else:
@@ -669,6 +802,8 @@ class CanvasView(tk.Frame):
         else:
             w, h = info["w"], info["h"]
             shape = d.add_shape(kind, self.snap(dr["x0"] - w / 2), self.snap(dr["y0"] - h / 2))
+        if holder is not None:                 # it goes inside: fully, and the holder grows if needed
+            d.make_room(holder, shape)
         self.select([shape])
         self.app.structure_changed()
         if not self.sticky:
@@ -746,10 +881,64 @@ class CanvasView(tk.Frame):
             self.app.set_tool("select")
         else:
             self.app.set_status("Link created. Pick the next source element.")
+        if self._message_ops(link):            # a call to a class with operations: pick one
+            self.after(30, lambda: link in self.diagram.links and self.begin_rename(link))
+
+    def on_leave(self, _ev):
+        self.app.set_cursor_pos(None)
+        if (self.drop is not None or self._drop_msg) and not self.drag:   # nothing to highlight now
+            self._set_drop(None, "")
+
+    # ---- where a new / dragged shape would go: shown by a highlight ----------------------------
+    def _drop_target(self, kind, x, y, exclude=()):
+        """What a shape of this kind at (x, y) would go into, or None when it stays free / has
+        no such thing: {mode, holder, region, rect, line, mark, msg}."""
+        d = self.diagram
+        info = SHAPE_KINDS[kind]
+        title = info["title"]
+        if info.get("tool"):                               # the Region tool
+            st = d.state_at(x, y)
+            if st is None:
+                return {"mode": "none", "msg": "Region: click on a state to divide it."}
+            off = d.region_line(st, y)
+            return {"mode": "region", "holder": st, "region": None, "rect": None,
+                    "line": st.y + st.state_head() + off,
+                    "msg": "Region: a dashed line goes into %s here - click to add it." % (st.name or "the state")}
+        if kind in model.BORDER_HOSTS:                     # pins, entry / exit points
+            host = d.host_near(kind, x, y)
+            if host is None:
+                return {"mode": "none", "msg": self.BORDER_HINT[kind]}
+            side, pos = d.border_spot(host, x, y)
+            return {"mode": "border", "holder": host, "region": None, "rect": None,
+                    "mark": d.border_center(host, side, pos, 14),
+                    "msg": "%s: sits on the %s border of %s - click to place it." % (
+                        title, side, host.name or SHAPE_KINDS[host.kind]["title"])}
+        if not any(kind in ks for ks in model.HOLDERS.values()):
+            return None                                    # (this kind never goes inside anything)
+        holder = d.holder_at(kind, x, y, exclude)
+        if holder is None:
+            return {"mode": "free", "msg": "%s: free (not inside anything). Put the pointer on a "
+                    "state / partition to place it inside." % title}
+        r = d.region_index(holder, y)
+        name = holder.name or SHAPE_KINDS[holder.kind]["title"]
+        return {"mode": "inside", "holder": holder, "region": r, "rect": d.body_rect(holder, r),
+                "msg": "%s: goes inside %s%s." % (title, name, "" if r is None else ", region %d" % (r + 1))}
+
+    def _set_drop(self, info, verb):
+        """Remember the highlight (and say it in the status bar when it changes)."""
+        self.drop = info if info and info["mode"] != "free" and info["mode"] != "none" else None
+        msg = None if info is None else info["msg"] + (verb if info["mode"] in ("inside", "free") else "")
+        if msg != self._drop_msg:
+            self._drop_msg = msg
+            self.app.set_status(msg or self.app.tool_hint(self.tool, self.sticky))
+        self.draw_ov()
 
     def on_motion(self, ev):
         x, y = self.pos(ev)
         self.app.set_cursor_pos((x, y))
+        if self.tool.startswith("s:") and not self.pending:       # a shape is about to be placed
+            self._set_drop(self._drop_target(self.tool[2:], x, y), " Click to place it.")
+            return
         if self.pending:
             self.pending["mx"], self.pending["my"] = x, y
             self._update_hover(x, y)
@@ -825,7 +1014,7 @@ class CanvasView(tk.Frame):
         if k == "region":
             return (x + 70, y + 11, 120)
         if k in ("pin", "entrypoint", "exitpoint"):
-            return (x + w / 2, y - 14, 120)
+            return (x + w / 2, (y + h + 14) if s.side == "bottom" and s.host is not None else y - 14, 120)
         return (x + w / 2, y + h / 2, max(90, w - 16))
 
     def begin_rename(self, obj):
@@ -857,13 +1046,99 @@ class CanvasView(tk.Frame):
                      highlightthickness=2, highlightbackground=C["accent"],
                      highlightcolor=C["accent"], font=theme.font(13 * z, "bold", raw=True))
         win = self.canvas.create_window(cx * z, cy * z, window=e, width=w * z, tags="inline")
-        self.inline = {"entry": e, "win": win, "obj": obj, "attr": attr, "var": var}
+        self.inline = {"entry": e, "win": win, "obj": obj, "attr": attr, "var": var, "extra": None}
         e.focus_force()
         e.select_range(0, "end")
         e.icursor("end")
         e.bind("<Return>", lambda ev: self.end_inline(True))
         e.bind("<Escape>", lambda ev: (self.end_inline(False), "break")[1])
         e.bind("<FocusOut>", lambda ev: self.end_inline(True))
+        ops = [] if isinstance(obj, Shape) else self._message_ops(obj)
+        if ops:                                            # a call: the receiver's operations
+            self._op_list(e, var, obj, ops, cx, cy + e.winfo_reqheight() / (2 * z), z)
+
+    def _message_ops(self, link):
+        """The operations a call (message) can name: those of the class of the lifeline that
+        receives it; [] for anything else."""
+        d = self.diagram
+        if d.dtype != "sequence" or link.kind not in ("sync", "async", "create"):
+            return []
+        host = d.host_of(d.get(link.dst))
+        return self.app.project.operations_for(host)[0] if host is not None else []
+
+    def _op_list(self, entry, var, link, ops, cx, cy, z):
+        """A list of operations under the name box of a message: it narrows down as a name is
+        typed, a click (or the arrow keys and Enter) picks one, and any other name can still be typed."""
+        C = theme.C
+        frame = tk.Frame(self.canvas, bg=C["accent"], bd=0, highlightthickness=0)
+        lb = tk.Listbox(frame, activestyle="none", exportselection=False, takefocus=0, bd=0,
+                        highlightthickness=0, relief="flat", bg=C["entry"], fg=C["text"],
+                        selectbackground=C["accent"], selectforeground=C["accent_fg"],
+                        font=theme.font(12 * z, raw=True))
+        sb = ttk.Scrollbar(frame, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        lb.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        win = self.canvas.create_window(cx * z, cy * z, window=frame, anchor="n",
+                                        width=300 * z, tags="inline")
+        self.inline["extra"] = frame
+        st = {"shown": list(ops), "hover": None, "sb": False, "typed": False}
+
+        def refill(*_):
+            t = var.get().strip().lower() if st["typed"] else ""      # (all of them to start with)
+            st["shown"] = [o for o in ops if not t or t in o["name"].lower()]
+            lb.delete(0, "end")
+            for o in st["shown"]:
+                lb.insert("end", model.op_text(o))
+            lb.configure(height=max(1, min(len(st["shown"]), 7)))
+            st["hover"] = None
+            more = len(st["shown"]) > 7
+            if more and not st["sb"]:
+                sb.pack(side="right", fill="y")
+            elif not more and st["sb"]:
+                sb.pack_forget()
+            st["sb"] = more
+            self.canvas.itemconfigure(win, state="normal" if st["shown"] else "hidden")
+
+        def pick(i):
+            if 0 <= i < len(st["shown"]):
+                self.app.pick_method(link, st["shown"][i])
+                self.end_inline(False)
+                self.app.edit_finished()
+                self.select(self.selection)               # the Properties panel shows the new name
+
+        def move(step):
+            cur = lb.curselection()
+            i = (cur[0] + step) if cur else (0 if step > 0 else len(st["shown"]) - 1)
+            if st["shown"]:
+                i = max(0, min(len(st["shown"]) - 1, i))
+                lb.selection_clear(0, "end")
+                lb.selection_set(i)
+                lb.see(i)
+            return "break"
+
+        def enter(_e):
+            cur = lb.curselection()
+            if cur:
+                pick(cur[0])
+            else:
+                self.end_inline(True)
+            return "break"
+
+        def hover(e):                                       # only colours the row, selects nothing
+            i = lb.nearest(e.y)
+            if st["hover"] is not None and st["hover"] < lb.size():
+                lb.itemconfigure(st["hover"], background=C["entry"])
+            if 0 <= i < lb.size():
+                lb.itemconfigure(i, background=C["hover"])
+                st["hover"] = i
+
+        lb.bind("<Button-1>", lambda e: (pick(lb.nearest(e.y)), "break")[1])    # (no focus change)
+        lb.bind("<Motion>", hover)
+        entry.bind("<Down>", lambda e: move(1))
+        entry.bind("<Up>", lambda e: move(-1))
+        entry.bind("<Return>", enter)
+        var.trace_add("write", lambda *_: (st.update(typed=True), refill()))
+        refill()
 
     def end_inline(self, commit):
         inl = self.inline
@@ -875,10 +1150,12 @@ class CanvasView(tk.Frame):
         except tk.TclError:
             value = None
         self.canvas.delete("inline")
-        try:
-            inl["entry"].destroy()
-        except tk.TclError:
-            pass
+        for w in (inl["entry"], inl.get("extra")):
+            try:
+                if w is not None:
+                    w.destroy()
+            except tk.TclError:
+                pass
         if commit and value is not None and value != getattr(inl["obj"], inl["attr"]):
             self.app.set_attr(inl["obj"], inl["attr"], value)
             self.app.edit_finished()
@@ -917,6 +1194,14 @@ class CanvasView(tk.Frame):
         step = 10 if big else 1
         self.app.touch("nudge")
         for s in shapes:
+            host = self.diagram.get(s.host) if s.kind in model.BORDER_KINDS else None
+            if host is not None:               # a pin slides along its element
+                if s.side in ("left", "right"):
+                    s.pos += dy * step / max(1.0, host.h)
+                else:
+                    s.pos += dx * step / max(1.0, host.w)
+                s.pos = min(max(s.pos, 0.0), 1.0)
+                continue
             s.x = max(0, s.x + dx * step)
             s.y = max(0, s.y + dy * step)
         self.redraw()
@@ -924,6 +1209,10 @@ class CanvasView(tk.Frame):
 
     def copy(self):
         shapes = self.shapes_selected()
+        ids = {s.id for s in shapes}
+        shapes = [s for s in shapes                      # (a pin without its element makes no sense)
+                  if not (s.kind in model.BORDER_KINDS and s.host is not None and s.host not in ids)]
+        shapes += [b for sh in list(shapes) for b in self.diagram.attached(sh) if b not in shapes]
         if not shapes:
             return False
         ids = {s.id for s in shapes}
@@ -960,8 +1249,8 @@ class CanvasView(tk.Frame):
             d.shapes.append(s)
             new.append(s)
         for s in new:
-            if s.kind == "activation":               # its lifeline is the pasted copy (if copied)
-                s.host = idmap.get(s.host)
+            if s.kind == "activation" or s.kind in model.BORDER_KINDS:
+                s.host = idmap.get(s.host)           # its lifeline / element is the pasted copy
         lmap = {}
         for ld in clip["links"]:
             nd = copy.deepcopy(ld)
@@ -995,6 +1284,9 @@ class CanvasView(tk.Frame):
         d.shapes = (d.shapes + shapes) if front else (shapes + d.shapes)
         self.redraw()
 
+    BORDER_HINT = {"pin": "Place the pin on an action: click on the action (or on its border).",
+                   "entrypoint": "Place the entry point on a state: click on the state (or on its border).",
+                   "exitpoint": "Place the exit point on a state: click on the state (or on its border)."}
     ALIGN_HINT = "Align needs two or more elements selected (links do not count) - Shift+click them, or drag a box around them."
     SPACE_HINT = "Spacing needs three or more elements selected."
 
@@ -1002,7 +1294,8 @@ class CanvasView(tk.Frame):
         """Align the selected elements, or space them evenly. Returns True if anything was done.
         A container takes its contents along, and pins / entry / exit points stay on their
         element, exactly as when dragging."""
-        shapes = self.shapes_selected()
+        shapes = [s for s in self.shapes_selected()      # (pins stay on their element)
+                  if not (s.kind in model.BORDER_KINDS and s.host is not None)]
         if len(shapes) < 2:
             self.app.set_status(self.ALIGN_HINT)
             return False
@@ -1044,8 +1337,7 @@ class CanvasView(tk.Frame):
         groups = []                       # (leader, [leader + followers], dx, dy)
         for s in shapes:
             group = [s]
-            kids = d.children_of(s) if SHAPE_KINDS[s.kind].get("container") else d.attached(s)
-            group += [k for k in kids if k not in picked and k not in group]
+            group += [k for k in self._followers(s) if k not in picked and k not in group]
             dx, dy = target[s][0] - s.x, target[s][1] - s.y
             dx = max(dx, -min(m.x for m in group))          # never off the left / top edge
             dy = max(dy, -min(m.y for m in group))

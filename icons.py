@@ -455,6 +455,12 @@ def ic_region(r, I):
         r.dline(a, b, I["ink"], 1.3)
 
 
+def ic_stateregion(r, I):
+    ink = I["ink"]
+    r.rrect(3, 3.5, 21, 20.5, 4.5, ink, fill=I["f_state"])
+    r.dline((3.5, 12), (20.5, 12), ink, 1.3)
+
+
 def ic_composite(r, I):
     ink = I["ink"]
     r.rrect(3, 3.5, 21, 20.5, 4.5, ink, fill=I["f_composite"])

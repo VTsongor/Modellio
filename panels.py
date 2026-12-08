@@ -5,7 +5,7 @@ from tkinter import ttk
 
 import icons
 import theme
-from model import (CLASS_LIKE, COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES,
+from model import (BORDER_HOSTS, BORDER_KINDS, CLASS_LIKE, COMMON_LINKS, COMMON_SHAPES, DIAGRAM_TYPES,
                    LINK_KINDS, NOTE_KINDS, PRIMITIVES, SHAPE_KINDS, shape_groups)
 from widgets import IconButton, ScrollFrame, Tooltip
 
@@ -35,6 +35,7 @@ class Explorer(tk.Frame):
                          highlightbackground=c["border"], highlightcolor=c["border"])
         self.app = app
         self.opened = {"p", "t"}
+        self.collapsed = set()          # elements (with something below them) the user closed
         self._sync = False
         self._imgs = []
         panel_header(self, "Model explorer", "project")
@@ -72,8 +73,11 @@ class Explorer(tk.Frame):
         for iid in self._walk(""):
             if t.item(iid, "open"):
                 self.opened.add(iid)
+                self.collapsed.discard(iid)
             else:
                 self.opened.discard(iid)
+                if t.get_children(iid):
+                    self.collapsed.add(iid)
         t.delete(*t.get_children())
         self._imgs = []
         app, project = self.app, self.app.project
@@ -101,9 +105,7 @@ class Explorer(tk.Frame):
             did = "d:%d" % i
             t.insert("p", "end", iid=did, text="  " + d.name,
                      image=self._img("d_" + d.dtype), open=(did in self.opened or bool(flt)))
-            for s, label in kids:
-                t.insert(did, "end", iid="s:%d:%d" % (i, s.id), text="  " + (label or s.kind),
-                         image=self._img(s.kind))
+            self._add_shapes(did, i, d, kids, nested=not flt)
         if not flt:
             t.insert("p", "end", iid="t", text="  Data types", image=self._img("folder"),
                      open="t" in self.opened)
@@ -124,6 +126,43 @@ class Explorer(tk.Frame):
                         t.insert("t:proj", "end", iid="tc:%d:%d" % (project.diagrams.index(d), s.id),
                                  text="  " + s.name, image=self._img(s.kind))
         self.sync()
+
+    def _add_shapes(self, did, i, d, kids, nested):
+        """The elements of a diagram. What lies inside a state / partition / ... (or sits on an
+        action, as a pin does) is listed below it - a state with several regions has a node
+        for each region. While the filter is used the list is flat."""
+        t = self.tree
+        shown = {s.id for s, _ in kids}
+        parent = {s.id: (d.parent_of(s) if nested else None) for s, _ in kids}
+        parent = {sid: p for sid, p in parent.items() if p is not None and p.id in shown}
+        below = {}
+        for s, label in kids:
+            below.setdefault(parent.get(s.id).id if s.id in parent else None, []).append((s, label))
+
+        def add(at, s, label):
+            iid = "s:%d:%d" % (i, s.id)
+            t.insert(at, "end", iid=iid, text="  " + (label or s.kind), image=self._img(s.kind),
+                     open=iid not in self.collapsed)
+            mine = below.get(s.id, [])
+            if s.kind in ("state", "composite") and s.regions > 1:
+                groups = {}
+                for c, cl in mine:
+                    if c.kind in BORDER_KINDS:
+                        add(iid, c, cl)                   # (entry / exit points: the state itself)
+                    else:
+                        groups.setdefault(min(s.region_at(c.cy), s.regions - 1), []).append((c, cl))
+                for n in range(s.regions):
+                    rid = "r:%d:%d:%d" % (i, s.id, n)
+                    t.insert(iid, "end", iid=rid, text="  Region %d" % (n + 1),
+                             image=self._img("region"), open=True)
+                    for c, cl in groups.get(n, []):
+                        add(rid, c, cl)
+            else:
+                for c, cl in mine:
+                    add(iid, c, cl)
+
+        for s, label in below.get(None, []):
+            add(did, s, label)
 
     def _walk(self, node):
         for iid in self.tree.get_children(node):
@@ -165,7 +204,7 @@ class Explorer(tk.Frame):
         parts = iid.split(":")
         if parts[0] == "d":
             self.app.open_diagram(self.app.project.diagrams[int(parts[1])])
-        elif parts[0] == "s":
+        elif parts[0] in ("s", "r"):                     # an element, or a region of a state
             self.app.reveal(int(parts[1]), int(parts[2]))
         elif parts[0] == "tc":
             self.app.reveal(int(parts[1]), int(parts[2]))
@@ -241,9 +280,7 @@ class Palette(tk.Frame):
             lab.pack(side="left", pady=4)
             body = tk.Frame(host, bg=c["panel"])
             for tool, text in rows:
-                self._row(body, tool, text, "Click, then click or drag on the canvas. "
-                          "Double-click to keep the tool active." if tool.startswith("s:") else
-                          "Click the source element, then the target (or drag between them).")
+                self._row(body, tool, text, self._tip(tool))
             state = {"open": opened}
 
             def toggle(_e=None, body=body, chev=chev, state=state, key=key):
@@ -255,6 +292,21 @@ class Palette(tk.Frame):
                 w.bind("<Button-1>", toggle)
             self._paint_group(body, chev, opened)
         self.highlight(self.app.view.tool if self.app.view else "select")
+
+    @staticmethod
+    def _tip(tool):
+        kind = tool[2:]
+        if tool.startswith("l:"):
+            return "Click the source element, then the target (or drag between them)."
+        if SHAPE_KINDS[kind].get("tool"):
+            return ("Click, then click on a state: a dashed line divides it there, and each "
+                    "region holds its own elements.")
+        if kind in BORDER_HOSTS:
+            on = "an action" if kind == "pin" else "a state"
+            return ("Click, then click on %s: it snaps onto its border. "
+                    "Double-click to keep the tool active." % on)
+        return ("Click, then click or drag on the canvas (click inside a state, partition or "
+                "boundary to put it there). Double-click to keep the tool active.")
 
     def _paint_group(self, body, chev, opened):
         c = theme.C

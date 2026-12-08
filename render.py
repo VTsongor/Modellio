@@ -263,6 +263,7 @@ def shorten(text, room, bold=False, size=NORMAL):
 
 # ----------------------------------------------------------------- shapes
 def draw_diagram(p, d, C, selected_links=()):
+    d.refresh()                          # pins stay on their element, states know their content
     for s in d.ordered_shapes():
         draw_shape(p, s, C, d)
     for l in d.links:
@@ -398,7 +399,7 @@ def draw_shape(p, s, C, d=None):
     elif k == "fork":
         p.rect(x, y, x + w, y + h, fill=line, outline=line)
 
-    elif k == "state":
+    elif k == "state" and not s.compound():
         fill = s.fill or C["f_state"]
         tc = theme.text_on(s.fill, ink) if s.fill else ink
         p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, 14, fill=C["shadow"])
@@ -452,18 +453,31 @@ def draw_shape(p, s, C, d=None):
                width=w - 12)
 
     elif k in ("pin", "entrypoint", "exitpoint"):
-        side = _border_label_side(s, d)
+        side = s.side if s.host is not None else _border_label_side(s, d)
         if k == "pin":
             p.rect(x, y, x + w, y + h, fill=s.fill or C["f_object"], outline=line, width=1.3)
+            # the arrow: into the action for an input pin, out of it for an output pin
+            ux, uy = {"left": (1, 0), "right": (-1, 0), "top": (0, 1), "bottom": (0, -1)}.get(side, (1, 0))
+            if s.dir == "out":
+                ux, uy = -ux, -uy
+            vx, vy = -uy, ux
+            tip = (cx + ux * 5, cy + uy * 5)
+            base = (cx - ux * 3, cy - uy * 3)
+            p.poly([tip, (base[0] + vx * 3.5, base[1] + vy * 3.5),
+                    (base[0] - vx * 3.5, base[1] - vy * 3.5)], fill=line, outline=line, width=1)
         else:
             p.oval(x, y, x + w, y + h, fill=s.fill or C["shape_bg"], outline=line, width=1.5)
             if k == "exitpoint":
                 m = w * 0.25
                 p.line([(x + m, y + m), (x + w - m, y + h - m)], line, 1.4)
                 p.line([(x + w - m, y + m), (x + m, y + h - m)], line, 1.4)
-        if s.name:
+        if s.name:                              # the name stays outside the element it sits on
             if side == "right":
                 p.text(x + w + 5, cy, s.name, size=SMALL, color=ink, anchor="w")
+            elif side == "top":
+                p.text(cx, y - 4, s.name, size=SMALL, color=ink, anchor="s")
+            elif side == "bottom":
+                p.text(cx, y + h + 4, s.name, size=SMALL, color=ink, anchor="n")
             else:
                 p.text(x - 5, cy, s.name, size=SMALL, color=ink, anchor="e")
 
@@ -484,20 +498,20 @@ def draw_shape(p, s, C, d=None):
         if s.name:
             p.text(x + 12, y + 11, s.name, size=SMALL, style="italic", color=ink, anchor="w")
 
-    elif k == "composite":
-        fill = s.fill or C["f_composite"]
+    elif k in ("composite", "state"):                 # (a state with regions / content looks the same)
+        fill = s.fill or C["f_composite" if k == "composite" else "f_state"]
         tc = theme.text_on(s.fill, ink) if s.fill else ink
         lines = state_lines(s)
-        head = s.title_band()[1]
-        p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, 16, fill=C["shadow"])
-        p.rrect(x, y, x + w, y + h, 16, fill=fill, outline=line, width=1.3)
-        p.text(cx, y + 17, s.name, style="bold", color=tc)
+        head = s.state_head()
+        r = 16 if k == "composite" else 14
+        p.rrect(x + 3, y + 3, x + w + 3, y + h + 3, r, fill=C["shadow"])
+        p.rrect(x, y, x + w, y + h, r, fill=fill, outline=line, width=1.3)
+        p.text(cx, y + 17, s.name, style="bold", color=tc, width=w - 18)
         for i, t in enumerate(lines):
             p.text(cx, y + 36 + i * _lh(), t, size=SMALL, color=tc)
         p.line([(x + 1, y + head), (x + w - 1, y + head)], line, 1)
-        n = max(1, s.regions)
-        for i in range(1, n):                # orthogonal regions
-            yy = y + head + (h - head) * i / n
+        for off in s.region_cuts():             # the regions of the state (they work side by side)
+            yy = y + head + off
             p.line([(x + 1, yy), (x + w - 1, yy)], line, 1.1, dash=True)
 
     elif k == "submachine":
@@ -718,6 +732,13 @@ def draw_overlay(canvas, z, diagram, selection, C, extra=None):
         fr = selection[0]
         for off in model.operand_splits(fr):       # handles to drag the operand dividers
             hx, hy = fr.x + fr.w - 14, fr.y + off
+            c.create_rectangle(px(hx) - k4, px(hy) - k4, px(hx) + k4, px(hy) + k4,
+                               fill=acc, outline=C["panel"], tags="ov")
+    if (len(selection) == 1 and isinstance(selection[0], Shape)
+            and selection[0].kind in ("state", "composite") and selection[0].compound()):
+        st = selection[0]
+        for off in st.region_cuts():               # handles to drag the region dividers
+            hx, hy = st.x + st.w - 14, st.y + st.state_head() + off
             c.create_rectangle(px(hx) - k4, px(hy) - k4, px(hx) + k4, px(hy) + k4,
                                fill=acc, outline=C["panel"], tags="ov")
     if len(selection) == 1 and not isinstance(selection[0], Shape):

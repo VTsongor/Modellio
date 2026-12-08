@@ -476,18 +476,24 @@ class App:
     def zoom_changed(self, z):
         self.zoom_text.set("" if self.project is None else "%d%%" % round(z * 100))
 
+    def tool_hint(self, tool, sticky=False):
+        """What the status line says while this tool is active."""
+        stop = " (Esc to stop)" if sticky else ""
+        if tool.startswith("s:") and SHAPE_KINDS[tool[2:]].get("tool"):
+            return ("Region: click on a state - a dashed line is drawn there and the state "
+                    "gets one more region.%s" % stop)
+        if tool.startswith("s:"):
+            return "%s: click on the canvas, or drag to draw it at the size you want.%s" % (
+                SHAPE_KINDS[tool[2:]]["title"], stop)
+        if tool.startswith("l:"):
+            return "%s: click the source element, then the target (or drag between them)." % (
+                LINK_KINDS[tool[2:]]["title"])
+        return HINT_SELECT
+
     def set_tool(self, tool, sticky=False):
         self.view.set_tool(tool, sticky)
         self.palette.highlight(tool)
-        if tool.startswith("s:"):
-            t = SHAPE_KINDS[tool[2:]]["title"]
-            self.set_status("%s: click on the canvas, or drag to draw it at the size you want.%s" % (
-                t, " (Esc to stop)" if sticky else ""))
-        elif tool.startswith("l:"):
-            t = LINK_KINDS[tool[2:]]["title"]
-            self.set_status("%s: click the source element, then the target (or drag between them)." % t)
-        else:
-            self.set_status(HINT_SELECT)
+        self.set_status(self.tool_hint(tool, sticky))
         self.view.canvas.focus_set()
 
     def selection_changed(self):
@@ -553,6 +559,15 @@ class App:
         setattr(obj, attr, value)
         self.content_changed()
 
+    def pick_method(self, link, op):
+        """An operation chosen for a message: its name becomes the label and its parameter names
+        the arguments (one undo step)."""
+        args = ", ".join(p["name"] for p in op["params"])
+        if link.label != op["name"] or link.args != args:
+            self.touch(("method", id(link)))
+            link.label, link.args = op["name"], args
+            self.content_changed()
+
     def set_attr_many(self, objs, attr, value):
         self.touch(("many", attr, tuple(id(o) for o in objs)))
         for o in objs:
@@ -571,14 +586,29 @@ class App:
         return names
 
     def set_regions(self, s, value):
+        """Give a state n regions. A new region is added below the others (the state grows by
+        one region's height, so what is already inside stays where it is); with fewer regions
+        the last ones are merged into the one above."""
         try:
-            n = max(1, min(8, int(value)))
-        except ValueError:
+            n = max(1, min(model.MAX_REGIONS, int(value)))
+        except (TypeError, ValueError):
             return
         if n == s.regions:
             return
         self.touch(("regions", id(s)))
+        cuts = s.region_cuts()
+        if n > s.regions:
+            body = s.h - s.state_head()
+            if s.regions == 1 and body < model.REGION_H:     # the first region gets a usable height
+                s.h += model.REGION_H - body
+                body = model.REGION_H
+            extra = n - s.regions
+            cuts += [body + k * model.REGION_H for k in range(extra)]
+            s.h += extra * model.REGION_H
+        else:
+            cuts = cuts[:n - 1]
         s.regions = n
+        s.cuts = cuts if n > 1 else []
         s.fit()
         self.content_changed()
         self.view.select([s])
